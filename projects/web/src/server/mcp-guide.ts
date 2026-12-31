@@ -106,7 +106,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
             {
                 type: "settings (verification)",
                 description:
-                    "Toggle rules verification. Members react to the rules message and pass a visual check on the website. turnstileEnabled asks Cloudflare Turnstile too, which is recommended and starts off. It can be true only where neonflux_read_config reports turnstile as ready and turnstileSiteConfigured as true",
+                    "Toggle rules verification. Members react to the rules message and pass a visual check on the website. turnstileEnabled asks Cloudflare Turnstile too, which is recommended and starts off. It can be true only where neonflux_read_config reports turnstile as ready and turnstileSiteConfigured as true. verificationKickEnabled kicks whoever joins from then on and does not verify within verificationKickHours, 24 unless set, after a direct message that says why. It starts off",
                 example: {
                     section: "verification",
                     expectedRevision: 1,

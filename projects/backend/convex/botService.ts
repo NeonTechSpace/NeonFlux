@@ -114,6 +114,7 @@ import * as presets from "./presets.ts"
 import * as showcases from "./showcases.ts"
 import * as profiles from "./profiles.ts"
 import * as verification from "./verification.ts"
+import * as waitingToVerify from "./verificationWaits.ts"
 
 // The bot's entry points. Each is a public function that checks the key derived from the bot secret before it reads
 // anything, binds the request to one server and then runs the service function's own
@@ -710,6 +711,7 @@ export const verificationReady = botMutation(65536, verification.ready)
 export const verificationClaim = botMutation(65536, verification.claim)
 export const verificationDelivery = botMutation(65536, verification.delivery)
 export const verificationReview = botMutation(65536, verification.review)
+export const verificationWaits = botMutation(65536, waitingToVerify.manage)
 export const verificationDeskReady = botQuery(4096, verificationDesk.ready)
 export const verificationDeskAnswer = botMutation(65536, verificationDesk.answer)
 export const verificationDeskBegin = botMutation(262144, verificationDesk.begin)

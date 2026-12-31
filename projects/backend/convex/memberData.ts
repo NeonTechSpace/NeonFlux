@@ -469,6 +469,19 @@ export const MEMBER_DATA: readonly Entry[] = [
         deleteRow,
     ),
     entry(
+        "verificationWaits",
+        "userId",
+        "Time left to verify",
+        (row) => ({ joinedAt: row.joinedAt, kickAt: row.kickAt }),
+        {
+            keep: "NeonFlux needs it to know until when you can verify in this server. It is deleted once that time is up",
+            removeOnceGone: async (ctx, row) => {
+                await ctx.db.delete(row._id)
+                return 1
+            },
+        },
+    ),
+    entry(
         "onboardingCompletions",
         "userId",
         "Newcomer checklist completion",

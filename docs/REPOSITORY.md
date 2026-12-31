@@ -152,7 +152,7 @@ The requests and answers between them live in the feature's module of the [contr
 | Rules for built-in commands | `command-rules` | `commandRules` | `command-rules` |
 | Looking for group | `lfg` | `lfg` | `lfg` |
 | Finding members by name on the website | `member-search` | `memberSearch` | `dashboard` |
-| Members on the verification page, and who never has to verify | `verification-desk` | `verificationDesk`, `rulesStanding` | `verification`, `roles` |
+| Members on the verification page, who never has to verify, and the kick for who does not in time | `verification-desk`, `verification-waits` | `verificationDesk`, `verificationWaits`, `rulesStanding` | `verification`, `roles` |
 | Help, setup, health, recovery inbox and permission fixes | `help`, `setup-check`, `permission-fix` | `setupCheck`, `recovery` | `setup` |
 | Twitch live alerts and the EventSub callback | `twitch`, `follow` | `twitch`, `http` | `twitch` |
 | Bluesky and X feeds and Free games | `feed`, `follow` | `feed` | `feeds` |

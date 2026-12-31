@@ -12,7 +12,7 @@ const record = (value: unknown): Record<string, unknown> =>
 const ROLE_SECTION_KEYS = {
     reaction: ["panelsEnabled"],
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
-    verification: ["verificationEnabled", "turnstileEnabled"],
+    verification: ["verificationEnabled", "turnstileEnabled", "verificationKickEnabled", "verificationKickHours"],
 } as const
 
 /**

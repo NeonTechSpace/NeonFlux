@@ -22,6 +22,8 @@ export const rolesSettings = v.object({
     /** Only rows from before every check was a web check hold it. readRolesSettings leaves it out */
     advancedVerificationEnabled: v.optional(v.boolean()),
     turnstileEnabled: v.optional(v.boolean()),
+    verificationKickEnabled: v.optional(v.boolean()),
+    verificationKickHours: v.optional(v.number()),
     autoroleEnabled: v.boolean(),
     humansOnly: v.boolean(),
     autoroleIds: v.array(v.string()),

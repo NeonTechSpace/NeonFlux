@@ -273,6 +273,7 @@ export const backendRoutes = {
     "/verification/claim": "verificationClaim",
     "/verification/delivery": "verificationDelivery",
     "/verification/review": "verificationReview",
+    "/verification/waits": "verificationWaits",
     "/verification/desk/ready": "verificationDeskReady",
     "/verification/desk/answer": "verificationDeskAnswer",
     "/verification/desk/begin": "verificationDeskBegin",

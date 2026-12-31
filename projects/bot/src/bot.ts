@@ -81,6 +81,7 @@ import {
     type RoleReactionTarget,
 } from "./roles.ts"
 import { startAutoroleWorker } from "./autorole-worker.ts"
+import { createVerificationWaits } from "./verification-waits.ts"
 import { followMissedRoleReactions, restorePanelReactions } from "./role-reactions.ts"
 import { startRoleReactionWorker } from "./role-reconciliation.ts"
 import type { GreetingsStore } from "./welcome-store.ts"
@@ -1697,10 +1698,20 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const learnJoin = (settings: RolesSettings) =>
         Effect.sync(() => {
             joinWork = settings.autoroleEnabled || settings.verificationEnabled
+            unverified?.learn(settings)
         })
     const roles: RolesStore | undefined = roleBackend
         ? {
-              manage: (input) => panelIndex.change(roleBackend.manage(input)),
+              manage: (input) =>
+                  panelIndex
+                      .change(roleBackend.manage(input))
+                      .pipe(
+                          Effect.tap((result) =>
+                              !result.duplicate && result.type === "settings"
+                                  ? learnJoin(result.settings)
+                                  : Effect.void,
+                          ),
+                      ),
               query: (input) => roleBackend.query(input),
               memberQuery: (input) =>
                   panelIndex
@@ -1727,6 +1738,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                       ),
           }
         : undefined
+    // Members who join while the server kicks whoever does not verify in time
+    const unverified = verification && roles ? createVerificationWaits(verification, roles, config) : undefined
     // The newcomer checklist follows member role changes from memory and adds its completion role through the role store
     const onboarding = stores.onboarding
         ? createOnboardingRuntime(stores.onboarding, roles, config.serverId)
@@ -1888,6 +1901,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             config,
                             client,
                         )).notify
+                    if (unverified) wakers.unverified = (yield* unverified.start(client)).notify
                 }
                 if (greetings) greetingWorker = yield* startGreetingsWorker(greetings, config.serverId, client)
                 if (greetingGate) {
@@ -3624,6 +3638,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         context.event.joinedAt,
                                         context.event.roleIds,
                                     )
+                                if (unverified && (jailed || !allowed)) yield* unverified.joined(context.event)
                                 if (roles && allowed && !jailed) {
                                     const joined = yield* Effect.exit(
                                         handleRoleJoin(
@@ -3635,6 +3650,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                             () => joinWork,
                                         ),
                                     )
+                                    // After the roles, whose answer tells whether the server kicks at all
+                                    if (unverified) yield* unverified.joined(context.event)
                                     // A member who rejoins before a temporary role ends gets it back, whatever autorole did
                                     if (temporaryRoles && temporaryHeld)
                                         yield* restoreTemporaryRoles(

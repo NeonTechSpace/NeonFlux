@@ -89,7 +89,7 @@ export async function recentRoleJobs(ctx: QueryCtx, serverId: string): Promise<D
 const sectionSettings: Record<"reaction" | "autorole" | "verification", string[]> = {
     reaction: ["panelsEnabled"],
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
-    verification: ["verificationEnabled", "turnstileEnabled"],
+    verification: ["verificationEnabled", "turnstileEnabled", "verificationKickEnabled", "verificationKickHours"],
 }
 const isWithdrawalOperation = (op: DashboardRoleOperation) =>
     op.type === "panel-retire" || op.type === "panel-delete" || op.type === "autorole-retire"

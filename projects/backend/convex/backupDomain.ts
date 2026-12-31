@@ -1,3 +1,4 @@
+import { VERIFICATION_KICK_HOURS } from "@neonflux/contracts/roles"
 import {
     BackupConfigObject,
     canonicalBackupJson,
@@ -212,6 +213,8 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
                 value: {
                     ...value,
                     turnstileEnabled: item.value.turnstileEnabled ?? false,
+                    verificationKickEnabled: item.value.verificationKickEnabled ?? false,
+                    verificationKickHours: item.value.verificationKickHours ?? VERIFICATION_KICK_HOURS,
                     reservations: item.value.reservations ?? [],
                 },
             }

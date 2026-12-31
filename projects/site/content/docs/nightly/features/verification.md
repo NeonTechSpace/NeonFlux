@@ -76,6 +76,24 @@ This is recommended, since Cloudflare also spots programs that steer a browser. 
 1. The person hosting the bot sets up [Cloudflare Turnstile](../self-hosting/optional-services.md#turnstile-for-verification) once
 2. Tick **Ask Cloudflare too** in **Welcome**, **Verification** and select **Save**, or send `!verify cloudflare on`
 
+## Kick who never verifies
+
+Newcomers who joined and went quiet can go by themselves. Each has 24 hours from joining. Then NeonFlux sends them a direct message that says why and kicks them. They can join again at any time. This starts off
+
+- **On the dashboard:** Tick **Kick who does not verify** in **Welcome**, **Verification**, change the hours if 24 do not fit, and select **Save**
+- **In chat:** Send `!verify kick on`, or a time of its own such as `!verify kick 12h` or `!verify kick 3d`
+
+Only people who join after it was turned on count, so nobody who is in the server already is kicked. A new time counts for those who join from then on, and whoever is waiting keeps the time they joined with
+
+Some are left alone:
+
+- Whoever is verified, got the role by hand or never has to verify
+- Someone who asked for a link and can still use it, or takes the check at that moment
+- Members in a timeout, a quarantine or a jail. After a timeout the time starts over
+- Everyone, while nobody can verify: DEFCON is below 3, verification is off, the rules are not posted, or NeonFlux cannot give the role. Their time starts over once it is possible again
+
+NeonFlux needs Kick members for this and a role above the member's. When it cannot kick someone, one note in the server names the fix. Every kick is in **Run**, **History**
+
 ## Change the rules
 
 The text can change at any time, and everyone stays verified. Edit it in **Welcome**, **Verification** and select **Save changes**, or send `!verify set` again with the same channel, role and emoji and the new text. NeonFlux edits the message where it stands
@@ -108,6 +126,7 @@ For rules with an embed, write a [saved message](./messages.md) first:
 | `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on, or changes the text of the posted ones. `confirm` after `set` posts a new message |
 | `!verify on\|off`                           | Admins   | Turns verification on or off                                                                                                 |
 | `!verify cloudflare on\|off`                | Admins   | Asks Cloudflare too, or not, where the host set it up                                                                        |
+| `!verify kick on\|off\|<time>`              | Admins   | Kicks newcomers who do not verify in time, 24 hours unless a time such as `12h` or `3d` is named                             |
 | `!verify review <reference>`                | Admins   | Lets in a member who cannot do the web check                                                                                 |
 | `!verify configure @role <emoji>`           | Admins   | Chooses the role and the emoji without posting                                                                               |
 | `!verify publish #channel <name>`           | Admins   | Posts the rules from a saved draft                                                                                           |

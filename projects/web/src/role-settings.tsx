@@ -3,7 +3,14 @@ import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
-import { ROLES_AUTOROLES, ROLES_RESERVATIONS, type RolesPanel, type RolesSettings } from "@neonflux/contracts/roles"
+import {
+    ROLES_AUTOROLES,
+    ROLES_RESERVATIONS,
+    VERIFICATION_KICK_HOURS,
+    VERIFICATION_KICK_HOURS_MAX,
+    type RolesPanel,
+    type RolesSettings,
+} from "@neonflux/contracts/roles"
 import type {
     DashboardCatalog,
     DashboardOverviewState,
@@ -21,7 +28,7 @@ import { FormInputError, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { SectionSkeleton } from "./section-skeleton"
-import { MemberField } from "./configuration-fields"
+import { MemberField, NumberField } from "./configuration-fields"
 import { freeName, nameFrom } from "./configuration-values"
 import { requestError } from "./request-error"
 import { selectableRoles } from "./catalog-options"
@@ -112,6 +119,8 @@ const roleFields: Record<
     verification: {
         enabled: { setting: "verificationEnabled", read: Boolean },
         turnstile: { setting: "turnstileEnabled", read: Boolean },
+        kick: { setting: "verificationKickEnabled", read: Boolean },
+        hours: { setting: "verificationKickHours", read: Number },
     },
 }
 /** The settings a form changed, with the value each had when the form was opened */
@@ -660,6 +669,25 @@ export function RoleSettings(props: Props) {
                             },
                         )
                     )}
+                    {settingsForm(
+                        "Time to verify",
+                        {
+                            kick: settings.verificationKickEnabled ?? false,
+                            hours: String(settings.verificationKickHours ?? VERIFICATION_KICK_HOURS),
+                        },
+                        {
+                            fieldLabels: { kick: "Kick who does not verify", hours: "Hours to verify" },
+                            fields: (draft, edit, disabled) => (
+                                <KickChoice
+                                    checked={Boolean(draft.kick)}
+                                    hours={String(draft.hours)}
+                                    disabled={disabled}
+                                    onCheck={(value) => edit("kick", value)}
+                                    onHours={(value) => edit("hours", value)}
+                                />
+                            ),
+                        },
+                    )}
                     {ownPanels.map((panel) => (
                         <div className="role-section own-heads" key={panel.name}>
                             {panel.withdrawing && (
@@ -770,6 +798,52 @@ function CloudflareChoice({
                     </small>
                 </span>
             </label>
+        </fieldset>
+    )
+}
+
+/** Whether newcomers who never verify are kicked, and how long they have. The hours show only while it is on */
+function KickChoice({
+    checked,
+    hours,
+    disabled,
+    onCheck,
+    onHours,
+}: {
+    checked: boolean
+    hours: string
+    disabled: boolean
+    onCheck: (checked: boolean) => void
+    onHours: (hours: string) => void
+}) {
+    return (
+        <fieldset className="entry-choice">
+            <legend>Time to verify</legend>
+            <label>
+                <input
+                    type="checkbox"
+                    aria-label="Kick who does not verify"
+                    checked={checked}
+                    disabled={disabled}
+                    onChange={(event) => onCheck(event.target.checked)}
+                />
+                <span>
+                    Kick who does not verify
+                    <small>
+                        For everyone who joins from now on. A direct message tells them why, and they can join again
+                    </small>
+                </span>
+            </label>
+            {checked && (
+                <NumberField
+                    label="Hours to verify"
+                    value={hours}
+                    onChange={onHours}
+                    disabled={disabled}
+                    min={1}
+                    max={VERIFICATION_KICK_HOURS_MAX}
+                />
+            )}
         </fieldset>
     )
 }

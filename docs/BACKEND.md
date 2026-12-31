@@ -237,6 +237,7 @@ Role panels, rules verification and autorole start disabled, and configuration r
 - `roleAcknowledgments`: Rules acknowledgment, kept separate from delivery of the access role
 - `roleOwnership` and `roleReferences`: Which roles the bot added for each member and membership epoch and which features still need them
 - `roleAttempts`, `roleWithdrawals`, `roleParticipationReceipts` and `roleReactionJobs`: Grants and outcomes, explicit withdrawals, source deduplication and bulk reaction-removal progress. The `history` query reads a panel's or autorole's attempts of every revision, the newest first
+- `verificationWaits`: Members who still have to verify in a server that kicks whoever does not, one row per member with the join time, their hours and `kickAt`. A row nobody settles goes 30 days after its time
 - `autoroleWaits`: Members who still get their autoroles, one row per member with the join time. `/roles/waits` adds who was held back on joining and the members a catch-up found, hands out who is due, settles them and counts or empties the list. The `autorole` work kind wakes the bot for a server with due rows, which come up only at DEFCON 3. The list leaves out members who still have to accept the rules, since accepting them gives the autoroles
 - `roleDepartures`: Members who left and still have role records or accepted rules, with the time these are deleted
 
@@ -1049,6 +1050,7 @@ Each worker's rows are read from global indexes in due order, at most 100 rows p
 | `suggestions` | A changed card is due while suggestions are on at DEFCON 3 | `suggestions.by_global_work` |
 | `cleanup` | An enabled policy is due while cleanup is on and DEFCON is not 1 | `cleanupPolicies.by_global_due` |
 | `metadata` | A record with delivery work is due | `metadataLogRecords.by_global_work` |
+| `unverified` | A member's time to verify is up | `verificationWaits.by_global_due` |
 | `autorole` | A member who was held back on joining, or whom a catch-up found, is due for the autoroles, while autorole is on at DEFCON 3 | `autoroleWaits.by_global_due` |
 | `temproles` | A temporary role grant's end time, or its retry time after a problem, has passed. DEFCON does not pause removals | `temporaryRoleGrants.by_global_due` |
 | `levels` | A dirty level profile's reward time has passed, or a reward sweep is pending | `levelingProfiles.by_global_reward_due`, `levelingSettings.by_sweep` |
@@ -1111,6 +1113,8 @@ Queries and mutations need live read access. Browser calls authenticate with a r
 Sign-in also stores member servers: Servers the user joined without managing them, where NeonFlux is installed and the role picker, showcases or profiles are on, a temporary voice generator exists, or a private data role is named. The session answer lists the member features of each: `rolepicker`, `showcase`, `profile`, `voice` and `private`. A session refresh recomputes them, and manager writes leave them unchanged. Member functions accept a managed or member server and recheck the installation and the switch, generator or role on every request, while manager functions keep accepting managed servers only. See [role picker and member access](#role-picker-and-member-access), [showcases and profiles](#showcases-and-profiles), [temporary voice rooms](#temporary-voice-rooms) and [private cases on the website](#private-cases-on-the-website)
 
 Verification needs its switch on, a posted rules panel and DEFCON 3. It issues a link that is valid for ten minutes, with at most 500 new links per server per hour and a 60-second reissue cooldown. A link without a try left has no cooldown, and neither has one that `/verification/delivery` reported as `failed` before it was solved, which says that its message did not reach the member. Such a link still works, since Fluxer may have delivered it all the same. The challenge is a motion CAPTCHA with a 90-second deadline and two tries. An acknowledgment without a passed challenge, as versions before it was required stored them, counts as not accepted, and `readRolesSettings` leaves out the former choice
+
+`verificationKickEnabled` and `verificationKickHours` in the role settings kick members who do not verify in time. Both are optional, and absent means off and 24 hours. `kickSince` beside the settings is when it was last turned on, and `/verification/waits` puts only members on the list who joined after that. `due` hands out ten members whose `kickAt` passed. While nobody can verify, it hands out none and gives everyone who is due their whole time again. `judge` decides from the member the bot just read, and `settle` records a kick in the audit log as `system`
 
 `turnstileEnabled` in the role settings decides whether Cloudflare is asked before the start. It is optional, and absent means off. `asksTurnstile` in [turnstile.ts](../projects/backend/convex/turnstile.ts) combines it with the deployment's keys: Without `TURNSTILE_SECRET_KEY` nobody is asked and nothing counts as missing. With it, a start needs a Turnstile token, which Convex checks through Siteverify for the expected action and an exact configured hostname. It fails closed when the hostnames or the provider are unavailable. Turning the setting on is refused where the keys cannot work, and a restored backup may hold either value
 
@@ -1282,6 +1286,7 @@ Every table that stores data about a member under their user ID has a `by_member
 | `giveaways` | Giveaways the member hosts | Kept while the giveaway runs. Once it finished, the host's ID and its tracked post, which names them, are removed, unless the post's outcome is still unknown |
 | `roleOwnership` | Roles NeonFlux gave the member | Kept while the member is in the server, because the bot removes only roles it can prove it gave. Deleted 30 days after they left, or on request once the bot read that they are gone |
 | `autoroleWaits` | Waiting for the autoroles | Deleted |
+| `verificationWaits` | Time left to verify | Kept until the time is up, and deleted once the member left |
 | `temporaryRoleGrants` | Temporary roles | Kept until the role's time ends, so NeonFlux can remove the role or give it back after a rejoin. Settled grants are deleted |
 | `onboardingCompletions` | Newcomer checklist completion | Deleted. The member can finish the checklist again and is counted again. A completion role already given stays with role ownership |
 | `metadataLogRecords` | Message and member logs | Deleted. The log post stays in the log channel, as with other messages NeonFlux sent. One whose post is being sent stays until it finishes |

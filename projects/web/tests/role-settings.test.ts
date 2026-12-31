@@ -559,6 +559,36 @@ test("Turning Cloudflare on saves only that", async () => {
     assert.deepEqual(requests[0]!.expectedBase, { turnstileEnabled: false })
 })
 
+test("The kick for not verifying starts off with 24 hours filled in, and saves only what changed", async () => {
+    const requests: Array<Record<string, unknown>> = []
+    const client = {
+        action: async (_: unknown, args: Record<string, unknown>) => {
+            requests.push(args)
+            return { queued: true, conflict: false, revision: 4, jobId: "job1" }
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(RoleSettings, {
+            section: "verification",
+            remote: snapshot(),
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+        }),
+    )
+    const kick = ui.getByRole("checkbox", { name: "Kick who does not verify" }) as HTMLInputElement
+    assert.equal(kick.checked, false)
+    assert.equal(ui.queryByRole("spinbutton", { name: "Hours to verify" }), null)
+    fireEvent.click(kick)
+    const hours = ui.getByRole("spinbutton", { name: "Hours to verify" }) as HTMLInputElement
+    assert.equal(hours.value, "24")
+    await act(async () => {
+        fireEvent.submit(kick.closest("form")!)
+    })
+    assert.deepEqual(requests[0]!.operation, { type: "settings", patch: { verificationKickEnabled: true } })
+    assert.deepEqual(requests[0]!.expectedBase, { verificationKickEnabled: false })
+})
+
 test("Dynamic role mappings and JSON embed publication queue exact structured native content", async () => {
     const requests: Array<Record<string, unknown>> = []
     const client = {

@@ -337,6 +337,7 @@ const serverA = "1100000000000000001",
 const workerPaths: Record<ServiceWorkKind, string> = {
     dashboard: "/dashboard-roles/ready",
     verification: "/verification/ready",
+    unverified: "/verification/waits",
     events: "/events/delivery",
     schedules: "/schedules/delivery",
     milestones: "/milestones/delivery",
@@ -401,9 +402,9 @@ function multiBackend(firstPass: Promise<ServiceWork>, setupHold?: Promise<void>
         if (path === "/afk/observe") return { cleared: false, statuses: [] }
         return Response.json({ error: "Backend unavailable" }, { status: 503 })
     }, quietSignal)
-    // The metadata read at a server's start asks whether message events are logged, and is no worker pass
+    // At a server's start the bot asks whether message events are logged and whether it kicks who does not verify. Neither is a worker pass
     const startRead = (request: Seen) =>
-        (request.body as { operation?: { type?: string } }).operation?.type === "messages"
+        ["messages", "add"].includes((request.body as { operation?: { type?: string } }).operation?.type ?? "")
     const workerCalls = (server: string) =>
         seen
             .filter(

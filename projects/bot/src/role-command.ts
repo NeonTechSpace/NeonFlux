@@ -1,7 +1,12 @@
 import { isName, isToken } from "@neonflux/contracts/common"
-import { ROLES_AUTOROLES, ROLES_MAPPING_SCOPE, ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
+import {
+    ROLES_AUTOROLES,
+    ROLES_MAPPING_SCOPE,
+    ROLES_PANEL_MAPPINGS,
+    VERIFICATION_KICK_HOURS_MAX,
+} from "@neonflux/contracts/roles"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument, switchedOn, typedText } from "./command-arguments.ts"
+import { argument, durationSeconds, switchedOn, typedText, wholeNumber } from "./command-arguments.ts"
 
 export type RoleCommandName = "roles" | "verify" | "autorole"
 export type RoleCommand =
@@ -12,6 +17,8 @@ export type RoleCommand =
     | { type: "resume"; name: string }
     | { type: "module"; enabled: boolean }
     | { type: "cloudflare"; enabled: boolean }
+    /** Whether newcomers who do not verify in time are kicked, or a new time, which turns it on */
+    | { type: "kick"; enabled: boolean; hours?: number }
     | { type: "humans"; humansOnly: boolean }
     | { type: "mode"; name: string; exclusive: boolean }
     | { type: "withdrawal"; name?: string }
@@ -45,6 +52,15 @@ export type RoleCommand =
     | { type: "reservations"; next?: true }
     | { type: "member"; operation: "reconcile" | "withdraw"; name?: string; userId?: string; next?: true }
 
+/** Whole hours, written as a time such as 12h or 3d, or as a bare number */
+const kickHours = (value: string | undefined) => {
+    const seconds = durationSeconds(value, 3600, VERIFICATION_KICK_HOURS_MAX * 3600)
+    return seconds === undefined
+        ? wholeNumber(value, 1, VERIFICATION_KICK_HOURS_MAX)
+        : seconds % 3600
+          ? undefined
+          : seconds / 3600
+}
 const nameValue = (value: string | undefined) =>
     value && isName(value.toLowerCase()) ? value.toLowerCase() : undefined
 /** An optional member and then an optional next, which continues the last page of that member's claims. A withdrawal walks every page */
@@ -131,6 +147,7 @@ export function roleHelp(name: RoleCommandName) {
             `${verifySetExample}: Post the rules and turn them on, or change the text of the posted ones. Members react, pass a short web check and get the role`,
             "!verify module on|off: Turn rules verification on or off",
             "!verify cloudflare on|off: Ask Cloudflare in the web check too, which is recommended where the bot's host set that up",
+            "!verify kick on|off|<time>: Kick newcomers who do not verify in time, 24 hours unless you name another, such as 12h or 3d",
             "Send !verify help all for the other commands",
         ].join("\n")
     if (name === "autorole")
@@ -236,6 +253,17 @@ export function parseRoleCommand(
         const member = memberPage(args.slice(1), verb)
         const cloudflare = verb === "cloudflare" && args.length === 2 ? switchedOn(args[1]) : undefined
         if (cloudflare !== undefined) return { type: "cloudflare", enabled: cloudflare }
+        if (verb === "kick" && args.length === 2) {
+            const enabled = switchedOn(args[1]),
+                hours = kickHours(args[1])
+            return enabled !== undefined
+                ? { type: "kick", enabled }
+                : hours !== undefined
+                  ? { type: "kick", enabled: true, hours }
+                  : {
+                        error: `Name a time from 1h to ${VERIFICATION_KICK_HOURS_MAX / 24}d in whole hours, such as !verify kick 24h`,
+                    }
+        }
         if (verb === "review" && args.length === 2 && isToken(args[1]))
             return { type: "verification-review", challengeId: args[1]! }
         if (verb === "retire" && args.length === 1) return { type: "retire" }

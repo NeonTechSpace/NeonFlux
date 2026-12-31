@@ -89,6 +89,7 @@ export type ServiceInstallation = typeof ServiceInstallation.Type
 export const ServiceWorkKind = Schema.Literals([
     "dashboard",
     "verification",
+    "unverified",
     "events",
     "schedules",
     "milestones",
@@ -466,6 +467,7 @@ export const BOT_FUNCTIONS = {
     verificationClaim: "mutation",
     verificationDelivery: "mutation",
     verificationReview: "mutation",
+    verificationWaits: "mutation",
     verificationDeskReady: "query",
     verificationDeskAnswer: "mutation",
     verificationDeskBegin: "mutation",

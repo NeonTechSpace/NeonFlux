@@ -141,6 +141,7 @@ export const PURGE_INDEXES = {
     roleWithdrawals: "by_consumer",
     roleReactionJobs: "by_server_name",
     autoroleWaits: "by_server_member",
+    verificationWaits: "by_server_member",
     roleDepartures: "by_server_member",
     temporaryRoleGrants: "by_member_role",
     temporaryRoleSettings: "by_server",

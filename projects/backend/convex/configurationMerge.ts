@@ -1,3 +1,4 @@
+import { VERIFICATION_KICK_HOURS } from "@neonflux/contracts/roles"
 import type { DashboardConfigurationFamily, DashboardRoleOperation } from "@neonflux/contracts/dashboard"
 import type { MetadataConfigurationOperation } from "@neonflux/contracts/metadata-logs"
 import type { FieldConflictDetail, FieldRevisionMeta } from "../dashboard-contracts.js"
@@ -397,6 +398,8 @@ export async function evaluateRolesMerge(
             ...current,
             reservations: current.reservations ?? [],
             turnstileEnabled: current.turnstileEnabled ?? false,
+            verificationKickEnabled: current.verificationKickEnabled ?? false,
+            verificationKickHours: current.verificationKickHours ?? VERIFICATION_KICK_HOURS,
         }
         const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),

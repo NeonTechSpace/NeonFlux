@@ -11,12 +11,13 @@ import type {
     RolesSource,
     RolesWithdrawal,
 } from "@neonflux/contracts/roles"
-import { ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
+import { ROLES_PANEL_MAPPINGS, VERIFICATION_KICK_HOURS } from "@neonflux/contracts/roles"
 import type { ModerationActor } from "@neonflux/contracts/shared"
 import {
     format,
     links,
     permissionBits,
+    Permissions,
     type BotEventContext,
     type Client,
     type SendError,
@@ -57,6 +58,7 @@ import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts
 import { fixSentence, sentenceList } from "./permission-fix.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { catchUpAutoroles } from "./autorole-worker.ts"
+import { waitedHours } from "./verification-waits.ts"
 
 // Printed with the server's prefix when the verification panel cannot be created because another panel has its name
 const rulesNameTaken = (command: "configure" | "set") =>
@@ -1119,6 +1121,14 @@ export function handleRoleCommand(
                               ...(found.turnstile
                                   ? [["Cloudflare check", onOff(s.turnstileEnabled === true)] as const]
                                   : []),
+                              ...(s.verificationKickEnabled
+                                  ? [
+                                        [
+                                            "Time to verify",
+                                            `${waitedHours(s.verificationKickHours ?? VERIFICATION_KICK_HOURS)}, then a kick`,
+                                        ] as const,
+                                    ]
+                                  : []),
                               ["Panels", code(`${prefix}roles list`)],
                           ],
                       },
@@ -1229,6 +1239,22 @@ export function handleRoleCommand(
         }
         if (command.type === "cloudflare")
             result = yield* manage({ type: "settings", patch: { turnstileEnabled: command.enabled } })
+        if (command.type === "kick") {
+            result = yield* manage({
+                type: "settings",
+                patch: {
+                    verificationKickEnabled: command.enabled,
+                    ...(command.hours === undefined ? {} : { verificationKickHours: command.hours }),
+                },
+            })
+            if (command.enabled && !result.duplicate && result.type === "settings") {
+                const { botServerPermissions } = yield* readSafetyAuthority(client, config.serverId, actor.userId)
+                if ((botServerPermissions & Permissions.KickMembers) === 0n)
+                    notes.push(`${fixSentence({ permissions: ["KickMembers"] })}, or it cannot kick anyone`)
+                if (!result.settings.verificationEnabled)
+                    notes.push(`Verification itself is off. Turn it on with ${code(`${prefix}verify on`)}`)
+            }
+        }
         if (command.type === "humans")
             result = yield* manage({ type: "settings", patch: { humansOnly: command.humansOnly } })
         if (command.type === "mode")
@@ -1907,19 +1933,26 @@ export function handleRoleCommand(
                       ].join(". ")
                     : command.type === "cloudflare"
                       ? `The web check ${command.enabled ? "asks Cloudflare too" : "no longer asks Cloudflare"}`
-                      : command.type === "humans"
-                        ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
-                        : command.type === "autorole"
-                          ? `${roles(command.roleIds)} ${command.operation === "add" ? "added to" : "removed from"} autorole${
-                                command.operation === "add" && !s.autoroleEnabled
-                                    ? `. Autorole is off, so turn it on with ${code(`${prefix}autorole on`)}`
-                                    : ""
-                            }`
-                          : command.type === "reservation"
-                            ? command.roleIds.length
-                                ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
-                                : `Reservation for ${format.userMention(command.userId)} removed`
-                            : "Role settings saved",
+                      : command.type === "kick"
+                        ? [
+                              command.enabled
+                                  ? `Whoever joins from now on and does not verify within ${waitedHours(s.verificationKickHours ?? VERIFICATION_KICK_HOURS)} is kicked, and a direct message tells them why`
+                                  : "Nobody is kicked for not verifying any more",
+                              ...notes,
+                          ].join(". ")
+                        : command.type === "humans"
+                          ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
+                          : command.type === "autorole"
+                            ? `${roles(command.roleIds)} ${command.operation === "add" ? "added to" : "removed from"} autorole${
+                                  command.operation === "add" && !s.autoroleEnabled
+                                      ? `. Autorole is off, so turn it on with ${code(`${prefix}autorole on`)}`
+                                      : ""
+                              }`
+                            : command.type === "reservation"
+                              ? command.roleIds.length
+                                  ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
+                                  : `Reservation for ${format.userMention(command.userId)} removed`
+                              : "Role settings saved",
             )
         }
     }).pipe(

@@ -1,3 +1,4 @@
+import { VERIFICATION_KICK_HOURS } from "@neonflux/contracts/roles"
 import type { BackupConfigObject, BackupXpObject } from "@neonflux/contracts/backup"
 import { altGuardSettings, probationSettings, reportSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type { RolesRoleSnapshot } from "@neonflux/contracts/shared"
@@ -250,6 +251,8 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     patch: {
                         ...flags,
                         turnstileEnabled: flags.turnstileEnabled ?? false,
+                        verificationKickEnabled: flags.verificationKickEnabled ?? false,
+                        verificationKickHours: flags.verificationKickHours ?? VERIFICATION_KICK_HOURS,
                         ...(canonicalBackupJson(config.autoroleIds) !== canonicalBackupJson(autoroleIds)
                             ? { autoroleIds }
                             : {}),

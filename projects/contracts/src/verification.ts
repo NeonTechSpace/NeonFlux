@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, List, Millis, NameInput, Str, Text } from "./common.ts"
+import { Id, Ids, Int, IsoTime, List, Millis, NameInput, Str, Text } from "./common.ts"
 import { ModerationActor, RolesMemberContext } from "./shared.ts"
 
 // The bot side of advanced verification, see docs/WEB.md#verification. The website's own types stay in backend/verification-contracts.d.ts
@@ -154,3 +154,46 @@ export const VerificationDeskFinishRequest = Schema.Struct({
 })
 export type VerificationDeskFinishRequest = typeof VerificationDeskFinishRequest.Type
 export const VerificationDeskFinishResult = Schema.Null
+
+/** Members one request puts on the list of those who still have to verify */
+export const VERIFICATION_WAITS_PAGE = 100
+const waitingMember = { userId: Id, joinedAt: IsoTime }
+/**
+ * Members who joined and are kicked unless they verify in time, while a server wants that. Only who joins after it was turned on counts, so
+ * turning it on never empties a server
+ */
+export const VerificationWaitsRequest = Schema.Struct({
+    serverId: Id,
+    operation: Schema.Union([
+        /** Members who joined just now, or while the bot was away. The time of each starts with this request. Without members it only answers */
+        Schema.Struct({
+            type: Schema.Literal("add"),
+            members: List(Schema.Struct({ ...waitingMember, roleIds: Ids(1000) }), VERIFICATION_WAITS_PAGE),
+        }),
+        /** Members whose time is up */
+        Schema.Struct({ type: Schema.Literal("due") }),
+        /** Whether that member is to be kicked, decided from a fresh read of them */
+        Schema.Struct({ type: Schema.Literal("judge"), context: RolesMemberContext }),
+        /** kicked and gone take the member off the list, and wait looks at them again later */
+        Schema.Struct({
+            type: Schema.Literal("settle"),
+            ...waitingMember,
+            outcome: Schema.Literals(["kicked", "gone", "wait"]),
+        }),
+    ]),
+})
+export type VerificationWaitsRequest = typeof VerificationWaitsRequest.Type
+export const VerificationWaitsResult = Schema.Union([
+    /** Since when the server kicks, which is null while it does not, and the role of the rules, null while nobody can verify */
+    Schema.Struct({
+        type: Schema.Literal("added"),
+        added: Int(),
+        since: Schema.NullOr(Millis),
+        roleId: Schema.NullOr(Id),
+    }),
+    Schema.Struct({ type: Schema.Literal("due"), members: List(Schema.Struct(waitingMember), 10) }),
+    /** The hours the member had, without which nobody is kicked */
+    Schema.Struct({ type: Schema.Literal("judged"), hours: Schema.NullOr(Int(1)) }),
+    Schema.Struct({ type: Schema.Literal("settled") }),
+])
+export type VerificationWaitsResult = typeof VerificationWaitsResult.Type

@@ -94,11 +94,19 @@ export const RolesReservationsInput = List(RolesReservation, ROLES_RESERVATIONS)
 export const RolesReservations = RolesReservationsInput.check(
     Schema.makeFilter((rows) => rows.every((row) => distinct(row.roleIds))),
 )
+/** How long newcomers have to verify before they are kicked, in hours, where a server chose nothing else, and the longest it can choose */
+export const VERIFICATION_KICK_HOURS = 24,
+    VERIFICATION_KICK_HOURS_MAX = 720
+const kickHours = optional(Int(1, VERIFICATION_KICK_HOURS_MAX))
 export const RolesSettings = Schema.Struct({
     panelsEnabled: Schema.Boolean,
     verificationEnabled: Schema.Boolean,
     /** Whether the website check asks Cloudflare Turnstile too. Absent means no, and it counts only where the host set the keys */
     turnstileEnabled: flag,
+    /** Whether members who join and do not verify in time are kicked. Absent means no */
+    verificationKickEnabled: flag,
+    /** Absent means VERIFICATION_KICK_HOURS */
+    verificationKickHours: kickHours,
     autoroleEnabled: Schema.Boolean,
     humansOnly: Schema.Boolean,
     autoroleIds: Ids(ROLES_AUTOROLES).check(Schema.makeFilter(distinct)),
@@ -254,6 +262,8 @@ export const RolesManageOperation = Schema.Union([
             panelsEnabled: flag,
             verificationEnabled: flag,
             turnstileEnabled: flag,
+            verificationKickEnabled: flag,
+            verificationKickHours: kickHours,
             autoroleEnabled: flag,
             humansOnly: flag,
             autoroleIds: optional(Ids(ROLES_AUTOROLES)),

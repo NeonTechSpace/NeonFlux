@@ -124,8 +124,13 @@ export const rolesCritical = (op: { type: string; patch?: Record<string, unknown
     (op.type === "settings" &&
         Object.entries(op.patch ?? {}).every(
             ([key, value]) =>
-                ["panelsEnabled", "verificationEnabled", "autoroleEnabled", "turnstileEnabled"].includes(key) &&
-                value === false,
+                [
+                    "panelsEnabled",
+                    "verificationEnabled",
+                    "autoroleEnabled",
+                    "turnstileEnabled",
+                    "verificationKickEnabled",
+                ].includes(key) && value === false,
         ))
 export function eligible(mapping: RolesMapping, roleIds: string[]) {
     return (

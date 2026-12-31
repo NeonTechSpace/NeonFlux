@@ -386,6 +386,15 @@ const WORK_SOURCES: readonly Source[] = [
             (await settings.roles(serverId))?.config.autoroleEnabled === true &&
             (await settings.defcon(serverId)) === 3,
     }),
+    // Members whose time to verify is up. Without a gate, since the worker also gives those their time again who could not verify
+    source({
+        kind: "unverified",
+        key: "verificationWaits",
+        table: "verificationWaits",
+        index: "by_global_due",
+        prefix: [],
+        order: "kickAt",
+    }),
     // Ended grants are removed at every DEFCON level, and a grant with a problem waits for its retry time
     source({
         kind: "temproles",

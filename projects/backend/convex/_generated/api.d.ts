@@ -233,6 +233,7 @@ import type * as validation from "../validation.js";
 import type * as valueDiff from "../valueDiff.js";
 import type * as verification from "../verification.js";
 import type * as verificationDesk from "../verificationDesk.js";
+import type * as verificationWaits from "../verificationWaits.js";
 import type * as voice from "../voice.js";
 import type * as voiceDomain from "../voiceDomain.js";
 import type * as workDispatch from "../workDispatch.js";
@@ -475,6 +476,7 @@ declare const fullApi: ApiFromModules<{
   valueDiff: typeof valueDiff;
   verification: typeof verification;
   verificationDesk: typeof verificationDesk;
+  verificationWaits: typeof verificationWaits;
   voice: typeof voice;
   voiceDomain: typeof voiceDomain;
   workDispatch: typeof workDispatch;

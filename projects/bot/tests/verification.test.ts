@@ -49,6 +49,7 @@ function verificationBoundary() {
             }),
         request: () => Effect.die("No synthetic review request configured"),
         review: () => Effect.succeed({ reviewed: true }),
+        waits: () => Effect.succeed({ type: "added", added: 0, since: null, roleId: null }),
     }
     return {
         store,

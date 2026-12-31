@@ -78,6 +78,7 @@ async function dueWork(ctx: Ctx, serverId: string) {
     await insertDocument(ctx, "metadataLogRecords", serverId, { actionable: true, nextCheckAt: now - 1000 })
     await insertDocument(ctx, "levelingProfiles", serverId, { rewardDueAt: now - 1000 })
     await insertDocument(ctx, "autoroleWaits", serverId, { nextCheckAt: now - 1000 })
+    await insertDocument(ctx, "verificationWaits", serverId, { kickAt: now - 1000 })
     await insertDocument(ctx, "temporaryRoleGrants", serverId, { endsAt: now - 1000, nextCheckAt: now - 1000 })
     await insertDocument(ctx, "helpDeskPosts", serverId, { nudgeAt: now - 1000 })
     await insertDocument(ctx, "tickets", serverId, { transcriptDueAt: now - 1000 })
@@ -130,6 +131,8 @@ test("Each worker kind reports exactly the active servers its worker would find 
         await insertDocument(ctx, "verificationLinks", "20", { status: "solved", createdAt: now - 5000 })
         // A member who missed the roles on joining waits while autorole is off
         await insertDocument(ctx, "autoroleWaits", "20", { nextCheckAt: now - 1000 })
+        // A member still has time to verify
+        await insertDocument(ctx, "verificationWaits", "20", { kickAt: now + 60000 })
         await insertDocument(ctx, "eventDeliveries", "20", {
             state: "queued",
             dueAt: now + 60000,

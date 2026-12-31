@@ -2392,6 +2392,8 @@ export default defineSchema({
     roleSettings: defineTable({
         serverId: v.string(),
         config: rolesSettings,
+        /** Since when members who do not verify are kicked. Whoever joined before never is */
+        kickSince: v.optional(v.number()),
         dashboardRevision: v.number(),
         nextPanelRevision: v.number(),
     }).index("by_server", ["serverId"]),
@@ -2570,6 +2572,22 @@ export default defineSchema({
         .index("by_server_member", ["serverId", "userId"])
         .index("by_server_due", ["serverId", "catchup", "nextCheckAt"])
         .index("by_global_due", ["nextCheckAt"])
+        .index("by_expiry", ["expiresAt"])
+        .index("by_member_data", ["userId", "serverId"]),
+    // Members who joined while the server kicks whoever does not verify in time, one row each, bound to that membership. kickAt is when their time
+    // is up, or a later look while something keeps them from verifying
+    verificationWaits: defineTable({
+        serverId: v.string(),
+        userId: v.string(),
+        joinedAt: v.string(),
+        hours: v.number(),
+        kickAt: v.number(),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+    })
+        .index("by_server_member", ["serverId", "userId"])
+        .index("by_server_due", ["serverId", "kickAt"])
+        .index("by_global_due", ["kickAt"])
         .index("by_expiry", ["expiresAt"])
         .index("by_member_data", ["userId", "serverId"]),
     // One row per member and role while a temporary role is active or waits for its removal, bound to the latest membership it was given

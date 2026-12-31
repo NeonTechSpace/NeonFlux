@@ -4583,6 +4583,53 @@ test("verify cloudflare switches Turnstile, and roles status names it only where
     )
 })
 
+test("verify kick turns the kick on with its time, says from when it counts and shows in roles status", async () => {
+    const remote = rolesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const f = createFixtures()
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
+                        { roles: remote.store },
+                    ),
+                )
+                const p = nativeRoles(bot)
+                yield* bot.ready()
+                const answer = () => (p.send.requests().at(-1)!.body as Body).content,
+                    patch = () =>
+                        (remote.calls.findLast((c) => c.method === "manage")!.input as RolesManageRequest).operation,
+                    time = () =>
+                        (p.send.requests().at(-1)!.body as Body).embeds![0]!.fields!.find(
+                            (field) => field.name === "Time to verify",
+                        )?.value
+                yield* emit(bot, "!roles status")
+                assert.equal(time(), undefined)
+                yield* emit(bot, "!verify kick on")
+                assert.deepEqual(patch(), { type: "settings", patch: { verificationKickEnabled: true } })
+                assert.match(
+                    answer()!,
+                    /^Whoever joins from now on and does not verify within 24 hours is kicked, and a direct message tells them why/,
+                )
+                assert.match(answer()!, /Verification itself is off\. Turn it on with `!verify on`$/)
+                remote.current.verificationEnabled = true
+                yield* emit(bot, "!verify kick 3d")
+                assert.deepEqual(patch(), {
+                    type: "settings",
+                    patch: { verificationKickEnabled: true, verificationKickHours: 72 },
+                })
+                assert.match(answer()!, /within 3 days is kicked, and a direct message tells them why$/)
+                yield* emit(bot, "!roles status")
+                assert.equal(time(), "3 days, then a kick")
+                yield* emit(bot, "!verify kick off")
+                assert.equal(answer(), "Nobody is kicked for not verifying any more")
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
 test("Rules verification cannot be posted or turned on without a website, and !verify says so", async () => {
     const remote = rolesBoundary()
     await Effect.runPromise(

@@ -282,7 +282,13 @@ export function changeRoles(
                                   k === "reservations",
                           )
                         : scopeKey === "settings:verification"
-                          ? keys.filter((k) => k === "verificationEnabled" || k === "turnstileEnabled")
+                          ? keys.filter(
+                                (k) =>
+                                    k === "verificationEnabled" ||
+                                    k === "turnstileEnabled" ||
+                                    k === "verificationKickEnabled" ||
+                                    k === "verificationKickHours",
+                            )
                           : scopeKey === "settings:reaction"
                             ? keys.filter((k) => k === "panelsEnabled")
                             : keys
@@ -432,7 +438,10 @@ export async function applyRoleManagement(
         if (changedRoles || flags.autoroleEnabled === true) {
             checkListedRoles(identity.serverId, configured, autoroleIds(current.config), op.roles, policy.staffRoleIds)
         }
-        await ctx.db.patch(current._id, { config: next })
+        await ctx.db.patch(current._id, {
+            config: next,
+            ...(next.verificationKickEnabled && !current.config.verificationKickEnabled ? { kickSince: now } : {}),
+        })
         if (changedRoles) await configReferences(ctx, identity.serverId, `autorole:${next.revision}`, configured, now)
         if (next.verificationEnabled && !current.config.verificationEnabled)
             await queueStaffRole(ctx, identity.serverId, now)
