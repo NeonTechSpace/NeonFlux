@@ -23,7 +23,8 @@ const links = [...$("things").querySelectorAll("a")],
     room = $("field"),
     claim = $("claim"),
     answer = $("answer"),
-    own = $("own")
+    own = $("own"),
+    button = $("box")
 
 const moved = movedTo(location.hash, links)
 if (moved) location.replace(moved)
@@ -324,6 +325,9 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     claim.style.cssText = `opacity:${1 - line};translate:0 ${-line * 26}px`
     answer.style.cssText = `opacity:${said};translate:0 ${(1 - said) * 26}px`
     own.style.cssText = `${answer.style.cssText};visibility:${said ? "visible" : "hidden"}`
+    // An open box has nothing left to press, so the keyboard goes on to the link that stands above it now
+    if (said && document.activeElement === button) own.focus({ preventScroll: true })
+    if (button.inert !== said > 0) button.inert = said > 0
     if (!onStage) {
         followPage({
             current,

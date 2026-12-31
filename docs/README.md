@@ -34,16 +34,12 @@
   <a href="https://neonflux.neontechspace.com/features/automod/#sample"><img src="assets/automod.webp" width="900" alt="A scam link is sent to the general channel. The shield in the middle catches it, it never arrives, and case 41 is written. A friendly hello passes"></a>
 </p>
 
-<table>
-  <tr>
-    <td width="50%"><a href="https://neonflux.neontechspace.com/features/verification/#sample"><img src="assets/verification.webp" alt="A pointer keeps a glowing spark inside a wandering whirl of dots until its ring is full of light. The page says Member role given"></a></td>
-    <td width="50%"><a href="https://neonflux.neontechspace.com/features/tickets/#sample"><img src="assets/tickets.webp" alt="The same server seen by three people. Riley and the support team see the ticket, and everyone else sees only the general channel"></a></td>
-  </tr>
-  <tr>
-    <td>New members keep a spark in the whirl to get in, or let the staff decide</td>
-    <td>Riley and the staff see the ticket. Nobody else knows it is there</td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://neonflux.neontechspace.com/features/verification/#sample"><img src="assets/verification.webp" width="440" alt="A pointer keeps a glowing spark inside a wandering whirl of dots until its ring is full of light. The page says Member role given"></a>
+  <a href="https://neonflux.neontechspace.com/features/tickets/#sample"><img src="assets/tickets.webp" width="440" alt="The same server seen by three people. Riley and the support team see the ticket, with a lifebuoy hanging beside it. For everyone else the lifebuoy is pulled up and only the general channel is left"></a>
+</p>
+
+New members keep a spark in the whirl to get in, or let the staff decide. In a ticket, Riley and the staff see each other, and nobody else knows it is there
 
 ## Everything in the box
 

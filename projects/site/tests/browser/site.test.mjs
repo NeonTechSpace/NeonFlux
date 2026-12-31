@@ -463,6 +463,39 @@ test("The title of every feature page stays on a phone's screen, also beside a w
     }
 })
 
+test("The keyboard opens the box and goes on to the link above it, since an open box has nothing left to press", async (t) => {
+    const page = await open(t, "/", DESKTOP, { still: false }),
+        box = page.locator("#box")
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await box.focus()
+    await page.keyboard.press("Enter")
+    await page.waitForFunction(() => document.activeElement.id === "own")
+    assert.equal(await box.evaluate((button) => button.inert), true)
+})
+
+test("The lifebuoy hangs beside the words of a ticket and is out of sight for everyone else", async (t) => {
+    const page = await open(t, "/features/tickets/", PHONE),
+        example = page.locator(".ex-tic"),
+        buoy = page.locator(".hook img")
+    await example.scrollIntoViewIfNeeded()
+    const edges = () =>
+        page.evaluate(() => {
+            const range = document.createRange()
+            range.selectNodeContents(document.querySelector(".seen .room:not([hidden]) .say p span"))
+            const hook = document.querySelector(".hook").getBoundingClientRect(),
+                ring = document.querySelector(".hook img").getBoundingClientRect()
+            return { words: range.getBoundingClientRect().right, left: ring.left, hidden: ring.bottom <= hook.top }
+        })
+    await buoy.waitFor()
+    const { words, left, hidden } = await edges()
+    assert.ok(left > words && !hidden, `The lifebuoy starts at ${left}, the words end at ${words}`)
+    await example.getByRole("button", { name: "Others" }).click()
+    for (let tries = 0; !(await edges()).hidden; tries++) {
+        assert.ok(tries < 40, "The lifebuoy still hangs there for people who cannot see the ticket")
+        await page.waitForTimeout(50)
+    }
+})
+
 test("Every example on a feature page answers to its first button", async (t) => {
     for (const feature of FE) {
         const page = await open(t, featurePath(feature), PHONE)

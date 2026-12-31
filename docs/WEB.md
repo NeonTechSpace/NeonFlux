@@ -52,6 +52,7 @@ The footer is the ground the current runs into, on every page. It has its own su
 
 - A feature page leads with its working example, then what to type, what to know and the way to its guide. [features.js](../projects/site/src/features.js) holds the words, and a test fails when a suggested command is not in that feature's guides
 - The examples live in [components/examples/](../projects/site/src/components/examples/) with their words in the HTML, and each has a small script of the same name in [scripts/examples/](../projects/site/src/scripts/examples/) that loads when the example comes near
+- In the ticket example, a lifebuoy hangs beside the conversation for Riley and Support and is pulled up for everyone else. On a folded phone it takes the free half, and a screen without room for it leaves it out
 - The ticket example leads on to the ticket settings on the dashboard and to a small ticket bot in code on the Fluxerly.js website. The dashboard lights the place it was asked for once, as it does for a search result ([arrival.ts](../projects/web/src/arrival.ts))
 - `/features/` lists everything by area. A name leads to its feature page, or to its guide when it has none
 - A title stands alone, with no label above it and no summary under it, and an example carries no caption. Titles are white, and an area's color only accents small things and light. States and filters are plain words with a dot or a line, never filled capsules

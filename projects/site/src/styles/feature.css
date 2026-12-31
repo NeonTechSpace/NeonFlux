@@ -478,8 +478,77 @@ html[data-still] .elsewhere a::after {
     min-height: calc(330px * var(--fs));
 }
 .seen .room {
+    grid-area: 1 / 2;
     background: none;
     box-shadow: none;
+}
+/* The lifebuoy on its rope, over the corner of the room that the words leave free */
+.hook {
+    --buoy: clamp(78px, 10.5cqw, 150px);
+    position: relative;
+    grid-area: 1 / 2;
+    place-self: start end;
+    width: calc(var(--buoy) * 1.35);
+    height: calc(var(--buoy) * 1.6);
+    margin-right: clamp(0px, 1.6cqw, 26px);
+    overflow: clip;
+    pointer-events: none;
+}
+.hook i {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 0;
+    transition: translate 0.55s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.hook i::before {
+    content: "";
+    position: absolute;
+    left: calc(50% - 2px);
+    width: 4px;
+    height: 24%;
+    background: repeating-linear-gradient(160deg, #f3d9a4 0 4px, #b98a4e 4px 7px);
+}
+.hook img {
+    position: absolute;
+    left: 50%;
+    top: 18%;
+    width: auto;
+    height: var(--buoy);
+    translate: -50% 0;
+    filter: drop-shadow(0 14px 16px rgb(0 0 0 / 0.5));
+}
+.ex-tic[data-eyes="others"] .hook i {
+    translate: 0 -104%;
+    transition: translate 0.42s cubic-bezier(0.5, 0, 0.75, 0);
+}
+html:not([data-still]) .hook .swings {
+    animation: hook-swing 2.6s ease-out;
+}
+@keyframes hook-swing {
+    0% {
+        rotate: 0deg;
+    }
+    12% {
+        rotate: 9deg;
+    }
+    30% {
+        rotate: -6.4deg;
+    }
+    48% {
+        rotate: 4.2deg;
+    }
+    65% {
+        rotate: -2.4deg;
+    }
+    82% {
+        rotate: 1.1deg;
+    }
+    100% {
+        rotate: 0deg;
+    }
+}
+html[data-still] .hook i {
+    transition: none;
 }
 .channels {
     display: grid;
@@ -1305,6 +1374,9 @@ html[data-still] .plus.new {
         min-height: 390px;
         align-content: start;
     }
+    .seen > :is(.room, .hook) {
+        grid-area: 2 / 1;
+    }
     .channels {
         display: flex;
         flex-wrap: wrap;
@@ -1381,6 +1453,11 @@ html[data-still] .plus.new {
     }
     .seen {
         min-height: 400px;
+    }
+    .hook {
+        --buoy: 58px;
+        width: 70px;
+        margin-right: 2px;
     }
     .nf .level {
         font-size: 64cqw;
@@ -1482,11 +1559,21 @@ html[data-still] .plus.new {
     }
 }
 
+/* A screen this narrow has no corner left beside the words */
+@media (max-width: 372px) {
+    .hook {
+        display: none;
+    }
+}
+
 /* ---------- a hinge down the middle: The halves of a scene take the halves of the screen ---------- */
 @media (horizontal-viewport-segments: 2) {
     .f-top {
-        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-columns: fit-content(calc(var(--fold-l) * 0.28)) minmax(0, 1fr);
         padding-right: calc(100% - var(--fold-l) - var(--fold-pad));
+    }
+    .f-top h1 {
+        font-size: clamp(32px, calc(var(--fold-l) * 0.112), 100px);
     }
     .f-type,
     .f-next,
@@ -1541,6 +1628,21 @@ html[data-still] .plus.new {
     .f-try .ex:is(.ex-wel, .ex-lev, .ex-tic) {
         margin-inline: 0;
     }
+    /* The left half under the title is free, so the lifebuoy hangs there in its full size */
+    .seen {
+        position: relative;
+    }
+    .seen > .hook {
+        --buoy: calc(var(--fold-l) * 0.58);
+        position: absolute;
+        right: calc(100% + var(--fold-gap));
+        top: -20px;
+        display: block;
+        width: var(--fold-l);
+        height: calc(var(--fold-l) * 0.95);
+        margin: 0;
+        mask: linear-gradient(transparent, #000 16%);
+    }
     .f-try .ex-wel {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -1561,6 +1663,9 @@ html[data-still] .plus.new {
     .seen {
         grid-template-columns: 150px minmax(0, 1fr);
         min-height: 250px;
+    }
+    .seen > :is(.room, .hook) {
+        grid-area: 1 / 2;
     }
     .channels {
         display: grid;
