@@ -411,9 +411,28 @@ export function FeatureNav({
     )
 }
 
-/** A row of tabs that scrolls when it is too long, with the open one in sight */
+/** A row of tabs that scrolls when it is too long, with the open one in sight. Its cut edges fade, so a name never seems to end there */
 export function TabStrip({ label, open, children }: { label: string; open: string | undefined; children: ReactNode }) {
     const tabs = useRef<HTMLElement>(null)
+    useEffect(() => {
+        const strip = tabs.current
+        if (!strip) return
+        const edges = () => {
+            const left = strip.scrollLeft,
+                right = strip.scrollWidth - strip.clientWidth - left
+            strip.toggleAttribute("data-more-left", left > 4)
+            strip.toggleAttribute("data-more-right", right > 4)
+        }
+        const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(edges)
+        sizes?.observe(strip)
+        for (const tab of strip.children) sizes?.observe(tab)
+        strip.addEventListener("scroll", edges, { passive: true })
+        edges()
+        return () => {
+            sizes?.disconnect()
+            strip.removeEventListener("scroll", edges)
+        }
+    }, [children])
     useEffect(() => {
         const center = () => {
             const strip = tabs.current,

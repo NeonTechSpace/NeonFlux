@@ -692,6 +692,18 @@
     color: var(--link);
     font-weight: 600;
 }
+/* Beside Start it weighs as much as Start */
+.gate-help[data-beside] > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 52px;
+    border-radius: 16px;
+    background: rgb(164 178 255 / 12%);
+    color: var(--bright);
+}
 .gate-help[open] {
     display: grid;
     gap: 12px;

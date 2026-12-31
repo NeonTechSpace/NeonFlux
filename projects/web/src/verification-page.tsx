@@ -12,7 +12,7 @@ import { clearCatalogCache } from "./catalog"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { clearAllDrafts } from "./drafts"
 import { SessionProvider, SignIn, signOutAddress, useSession, type SessionBootstrap } from "./session"
-import { MotionCanvas, type SendRide } from "./motion-canvas"
+import { MotionCanvas, MotionNote, type SendRide, useReducedMotion } from "./motion-canvas"
 import { ArtEmblem } from "./neonflux-art"
 import { AccountContext, TopBar, type Account } from "./shell"
 import { Turnstile } from "./turnstile"
@@ -283,6 +283,7 @@ export function VerificationChallenge({
         clock = () => Date.now() + clockAhead.current
     const [now, setNow] = useState(Date.now()),
         [assistanceOpen, setAssistanceOpen] = useState(false),
+        reducedMotion = useReducedMotion(),
         [lost, setLost] = useState(false)
     const mountedRef = useRef(true)
     const inFlightRef = useRef(false)
@@ -497,8 +498,14 @@ export function VerificationChallenge({
             {rest}
         </>
     )
+    // Who wants no motion reads what moves here before the clock starts, with the way around it right beside Start
+    const calm = Boolean(reducedMotion) && view?.status === "issued"
     const help = view && !solved && !view.deliveryExpired && (
-        <details className="gate-help" onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}>
+        <details
+            className="gate-help"
+            data-beside={calm || undefined}
+            onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
+        >
             <summary>Let the staff decide instead</summary>
             <p>Send this to an administrator of the server</p>
             <p className="copy-row">
@@ -638,7 +645,7 @@ export function VerificationChallenge({
                             </p>
                         </>
                     )}
-                    {help}
+                    {!calm && help}
                 </>
             }
         >
@@ -654,6 +661,7 @@ export function VerificationChallenge({
             )}
             {view?.status === "issued" && (
                 <>
+                    <MotionNote source={reducedMotion} />
                     {view.turnstileSiteKey ? (
                         <Turnstile
                             siteKey={view.turnstileSiteKey}
@@ -676,6 +684,7 @@ export function VerificationChallenge({
                     >
                         {busy ? "Starting…" : "Start"}
                     </button>
+                    {calm && help}
                     {error && failure(failedOperation)}
                     <aside className="gate-privacy" aria-label="Verification privacy notice">
                         {view.turnstile && (

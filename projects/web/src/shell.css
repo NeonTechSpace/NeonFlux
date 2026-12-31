@@ -469,6 +469,35 @@ kbd {
     overflow-x: auto;
     scrollbar-width: none;
 }
+.feature-tabs:is([data-more-left], [data-more-right]) {
+    --left: 0px;
+    --right: 0px;
+    mask-image: linear-gradient(90deg, transparent, #000 var(--left) calc(100% - var(--right)), transparent);
+}
+.feature-tabs[data-more-left] {
+    --left: 34px;
+}
+.feature-tabs[data-more-right] {
+    --right: 34px;
+}
+/* Whoever comes from the search lands on the light they picked: The edge of the row goes out, and the open tab and its object take it up */
+html[data-arrived]:not([data-still]) .feature-tabs a[aria-current]::after {
+    animation: tab-lit 320ms ease-out;
+}
+html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-object) {
+    animation: object-settles 300ms var(--ease-out);
+}
+@keyframes tab-lit {
+    from {
+        opacity: 0.2;
+        box-shadow: 0 0 18px 5px var(--area);
+    }
+}
+@keyframes object-settles {
+    from {
+        transform: translateY(-9px) scale(1.05);
+    }
+}
 /* The title shares its line with the page's object, and the tabs follow below it */
 .shell-member .feature-tabs {
     flex-basis: 100%;
@@ -829,6 +858,7 @@ kbd {
 }
 .palette-item.is-selected {
     background: var(--sheet-3);
+    box-shadow: inset 3px 0 0 var(--area);
     color: var(--bright);
 }
 .palette-item-name {

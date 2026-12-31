@@ -64,6 +64,37 @@ function readReducedMotionSource(): ReducedMotionSource {
     return systemReduced ? "system" : false
 }
 
+/** Whether motion is unwanted, and who said so. It follows the switch of the dashboard while the page is open */
+export function useReducedMotion(): ReducedMotionSource {
+    const [reducedMotion, setReducedMotion] = useState<ReducedMotionSource>(false)
+    useEffect(() => {
+        const sync = () => setReducedMotion(readReducedMotionSource())
+        sync()
+        const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null
+        observer?.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-still", "data-motion"],
+        })
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === "nf.motion") sync()
+        }
+        window.addEventListener("storage", onStorage)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener("storage", onStorage)
+        }
+    }, [])
+    return reducedMotion
+}
+
+/** Why something moves here all the same */
+export const MotionNote = ({ source }: { source: ReducedMotionSource }) =>
+    source && (
+        <p className="gate-note">
+            This check needs moving dots, also with {source === "setting" ? "animations off" : "less motion"}
+        </p>
+    )
+
 /** Begins a ride or goes on with one. It rejects when the backend could not be asked, and a rejection that is `final` is not tried again */
 export type SendRide = (
     body: { from: number } | { ride: number; frames: number; path: SparkSample[] },
@@ -137,27 +168,10 @@ export function MotionCanvas({
     const wake = useRef<(() => void) | undefined>(undefined),
         take = useRef<(() => void) | undefined>(undefined)
     const [unavailable, setUnavailable] = useState(false),
-        [reducedMotion, setReducedMotion] = useState<ReducedMotionSource>(false),
-        [riding, setRiding] = useState(false)
+        [riding, setRiding] = useState(false),
+        reducedMotion = useReducedMotion()
     const still = useRef(false)
     still.current = Boolean(reducedMotion)
-    useEffect(() => {
-        const sync = () => setReducedMotion(readReducedMotionSource())
-        sync()
-        const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null
-        observer?.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ["data-still", "data-motion"],
-        })
-        const onStorage = (event: StorageEvent) => {
-            if (event.key === "nf.motion") sync()
-        }
-        window.addEventListener("storage", onStorage)
-        return () => {
-            observer?.disconnect()
-            window.removeEventListener("storage", onStorage)
-        }
-    }, [])
     useEffect(() => {
         const element = canvas.current
         if (!loop || !element) return
@@ -629,12 +643,7 @@ export function MotionCanvas({
                     onPointerDown={pointer}
                 />
             </div>
-            {reducedMotion && (
-                <p className="gate-note">
-                    This check needs moving dots, also with{" "}
-                    {reducedMotion === "setting" ? "animations off" : "less motion"}
-                </p>
-            )}
+            <MotionNote source={reducedMotion} />
         </>
     )
 }
