@@ -171,6 +171,8 @@ uniform vec4 uPath[${FALLING}], uLook[${FALLING}], uGulp;
 // How far each wave of the water has drifted, and how far the water leans
 uniform vec4 uTide;
 uniform float uChop;
+// How many pixels of the canvas one drawn pixel covers
+uniform float uGrain;
 in vec2 vUv;
 out vec4 shown;
 
@@ -235,6 +237,10 @@ vec3 falling(vec2 p, int from, int to, float fade) {
     return light * 1.1;
 }
 
+float hash(float n) {
+    return fract(sin(n * 12.9898) * 43758.5453);
+}
+
 void main() {
     vec4 cover = texture(glassMap, vUv);
     float glass = cover.a;
@@ -294,9 +300,11 @@ void main() {
         color = over(color, water(behind - uView * vec2(8.0, 4.0), 0.0, 1462.0, uTide.x));
         color = over(color, water(behind - uView * vec2(4.0, 2.0), 1.0, 1493.0, uTide.y));
 
-        // Nothing comes back from inside but the depth of a night, a little lighter toward its rim, as painted
-        float deep = pow(min(1.0, from / horizon), 6.0);
-        color.rgb = mix(color.rgb, mix(vec3(0.055, 0.062, 0.21), vec3(0.11, 0.13, 0.4), deep), smoothstep(horizon + 2.0, horizon - 5.0, from));
+        // Looking in: what is deep inside moves less than the edge does. It starts as the still picture shows it, nine seconds in
+        if (from < horizon + 3.0) {
+            vec3 depth = within((fromHole / (1.0 + uGulp.w) - uView * vec2(9.0, 6.0)) / horizon, t + 9.0, uGulp.x);
+            color.rgb = mix(color.rgb, depth, smoothstep(horizon + 2.0, horizon - 2.0, from));
+        }
 
         // The painted arms run into the disk. Their free ends ripple, and light runs along them toward the hole
         float x = fromHole.x;
@@ -358,7 +366,13 @@ void main() {
             // is behind it, since light added to a bright sky would only turn white. Around it all is a soft breath of light
             float evening = smoothstep(-0.45, 0.35, up);
             vec3 rim = mix(mix(vec3(0.62, 0.5, 1.0), vec3(0.6, 0.95, 1.0), toward), sun, evening);
-            float ring = smoothstep(8.0, 0.0, abs(from - horizon - 3.0)) * (0.35 + 0.6 * max(toward, evening) + 0.3 * uGulp.x);
+            // The gold is a brush stroke, widest over the top and thin at both ends, with a line of cream along it
+            float stroke = mix(0.6, 6.6, smoothstep(-0.3, 0.75, up));
+            float band = abs(from - horizon - stroke * 0.8);
+            float soft = max(0.9, 0.6 * uGrain);
+            float ring = max(smoothstep(8.0, 0.0, abs(from - horizon - 2.0)) * (0.3 + 0.55 * toward) * (1.0 - evening), smoothstep(stroke + soft, stroke - soft, band) * smoothstep(-0.42, -0.1, up));
+            ring += 0.3 * uGulp.x * smoothstep(8.0, 0.0, abs(from - horizon - 3.0));
+            rim = mix(mix(mix(vec3(0.62, 0.5, 1.0), vec3(0.6, 0.95, 1.0), toward), vec3(1.0, 0.64, 0.31), evening), vec3(1.0, 0.94, 0.74), evening * smoothstep(0.42, 0.2, band / stroke));
             float breath = exp(-max(from - horizon, 0.0) / 26.0) * smoothstep(0.0, 0.25, nearby) * step(horizon, from);
             shine += mix(mix(violet, cyan, toward), sun, 0.6 * evening) * breath * (0.09 + 0.03 * sin(t * 0.9) + 0.2 * uGulp.x);
 
@@ -520,6 +534,7 @@ function createFace(slot, onLost) {
             const [width, height] = size.map((length) => Math.max(1, Math.round(length * finest)))
             if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
             gl.viewport(0, 0, width, height)
+            uniforms.uGrain([PARTS.glass[2] / width])
             for (const name in values) uniforms[name](values[name])
             gl.drawArrays(gl.TRIANGLES, 0, 3)
         },
