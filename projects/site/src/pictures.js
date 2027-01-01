@@ -76,30 +76,9 @@ export const GUIDE_ART = {
     "self-hosting/keeping-it-running": "guides/gauge.avif",
 }
 
-/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see
- * styles/lamp.css. The light in public/art/lights/ starts at the painted lamp itself and is baked with scripts/icon-lights.mjs of Fluxerly.js, where the paintings come from */
-const LAMPS = {
-    beacon: "warns",
-    bell: "calls",
-    bot: "starts",
-    campfire: "flickers",
-    crystals: "swells",
-    door: "swells",
-    gauge: "starts",
-    gift: "swells",
-    globe: "starts",
-    headphones: "calls",
-    keycap: "starts",
-    keycard: "starts",
-    lighthouse: "swells",
-    megaphone: "calls",
-    radio: "calls",
-    rocket: "flickers",
-    server: "starts",
-    signal: "warns",
-    sliders: "starts",
-    star: "swells",
-}
+/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see styles/lamp.css. An object is only in here once
+ *  it is painted with its lamp on: A soft light laid over the resting picture drowns its lines and its shadows */
+const LAMPS = {}
 /** The light of a picture's object, with how it burns and its size on the picture in percent. It reaches past the object on every side */
 export function lampOf(src) {
     const name = src.match(/([\w-]+)\.\w+$/)[1]

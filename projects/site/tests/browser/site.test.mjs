@@ -320,6 +320,58 @@ test("The homepage opens its box, shows pictures while the browser has taken its
     assert.deepEqual([await isStill(page), await switchSays(page)], [false, "true"])
 })
 
+test("The box opens once everything lies in it, and waits for pictures that are late", async (t) => {
+    let arrive
+    const late = new Promise((done) => (arrive = done))
+    const page = await open(t, "/", PHONE, {
+        still: false,
+        routes: { "**/art/things/*": async (route) => (await late, route.continue()) },
+    })
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await page.locator("#box").click()
+    await page.locator("#box[data-open]").waitFor({ state: "attached" })
+    await page.waitForTimeout(1200)
+    const claim = () => page.locator("#claim").evaluate((line) => getComputedStyle(line).opacity)
+    assert.equal(await claim(), "1", "It opened empty")
+    arrive()
+    await page.waitForFunction(() => getComputedStyle(document.getElementById("claim")).opacity === "0")
+})
+
+test("The name of a thing that is pointed at never changes its side while it shows", async (t) => {
+    const page = await open(t, "/", DESKTOP, { still: false })
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await page.locator("#box").click()
+    await page.waitForFunction(() => document.querySelectorAll("#things a:not([data-out])").length === 0)
+    await page.evaluate(() => {
+        globalThis.jumps = []
+        new MutationObserver((changes) => {
+            for (const { target } of changes)
+                if (Number(getComputedStyle(target.querySelector("span")).opacity) > 0.02)
+                    globalThis.jumps.push(target.dataset.key)
+        }).observe(document.getElementById("things"), { subtree: true, attributeFilter: ["data-left"] })
+    })
+    for (const thing of (await page.locator("#things a").all()).slice(0, 6)) {
+        const { x, y, width, height } = await thing.boundingBox()
+        await page.mouse.move(x + width / 2, y + height / 2)
+        await page.waitForTimeout(350)
+    }
+    assert.deepEqual(await page.evaluate(() => globalThis.jumps), [])
+})
+
+test("The conductor is alive at his door and in the footer, and rests as a picture with the animations off", async (t) => {
+    const page = await open(t, "/", DESKTOP, { still: false })
+    for (const place of await page.locator("[data-conductor]").all()) {
+        // He moves, so nobody can wait for him to stand still
+        await place.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }))
+        await place.locator("[data-fx-face] canvas").waitFor()
+    }
+    const still = await open(t, "/features/", DESKTOP)
+    const resting = still.locator("[data-conductor]")
+    await resting.scrollIntoViewIfNeeded()
+    await resting.locator("[data-fx-mascot]").waitFor()
+    assert.equal(await resting.locator("canvas").count(), 0)
+})
+
 test("A swipe opens the box and the next one leads on to the evening, however short, and swipes back close it again", async (t) => {
     const context = await browser.newContext({
         viewport: PHONE,

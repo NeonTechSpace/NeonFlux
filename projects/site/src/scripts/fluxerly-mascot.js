@@ -241,6 +241,55 @@ float hash(float n) {
     return fract(sin(n * 12.9898) * 43758.5453);
 }
 
+// What the hole holds, as its big painting shows it: a night, a crescent of light on the wall toward the disk's bright side, arcs of
+// light that wind in and get smaller as they fall, and stars that go round with them. At counts from its middle in radii, y down.
+// A small face would turn fine strokes into noise, so the fewer pixels it has, the fewer and the bolder they are
+vec3 within(vec2 at, float t, float flare) {
+    float fine = 0.5 * uGrain / horizon;
+    float small = smoothstep(0.014, 0.034, fine);
+    vec3 night = mix(vec3(0.045, 0.045, 0.16), vec3(0.062, 0.062, 0.2), smoothstep(0.2, 1.0, length(at)));
+    // Each band of the crescent ends at a circle through the top and the bottom, which lies further to the right
+    vec3 ends = vec3(0.15, 0.29, 0.49) + 0.03 * sin(t * vec3(0.7, 0.55, 0.43) + vec3(0.0, 1.1, 2.3));
+    vec3 apart = vec3(length(at - vec2(ends.x, 0.0)), length(at - vec2(ends.y, 0.0)), length(at - vec2(ends.z, 0.0))) - sqrt(1.0 + ends * ends);
+    vec3 band = smoothstep(-fine, fine, apart);
+    night = mix(night, vec3(0.095, 0.15, 0.43), band.z);
+    night = mix(night, vec3(0.16, 0.4, 0.8), band.y);
+    night = mix(night, vec3(0.66, 0.98, 0.97), band.x);
+
+    // The plane the arcs lie in, seen at a slant
+    vec2 flat_ = turn(0.24) * (at - vec2(0.07, 0.0));
+    flat_.y /= 0.74;
+    float away = length(flat_);
+    float angle = atan(flat_.y, flat_.x);
+    for (int i = 0; i < 4; i++) {
+        float seed = float(i);
+        float fall = fract(t / 15.0 + seed * 0.25);
+        float reach = mix(0.88, 0.2, pow(fall, 0.85));
+        // How far along the arc this direction is, which goes round faster the deeper it has fallen
+        float along = fract((angle + seed * 2.4 + t * 0.22 + 5.5 * fall * fall) / tau) / 0.86;
+        float shape = along < 1.0 ? sin(3.14159 * pow(along, 0.8)) : 0.0;
+        float thick = (0.046 + 0.034 * small) * shape * (0.5 + 0.5 * reach);
+        float stroke = smoothstep(thick + fine, thick - fine, abs(away - reach * (1.08 - 0.16 * along))) * smoothstep(0.0, 0.1, shape) * (1.0 - small * mod(seed, 2.0));
+        vec3 tone = i == 0 ? vec3(0.27, 0.68, 0.9) : i == 1 ? vec3(0.22, 0.42, 0.84) : i == 2 ? vec3(0.36, 0.74, 0.84) : vec3(0.36, 0.4, 0.86);
+        night = mix(night, tone * (1.0 + 0.9 * flare), stroke * smoothstep(0.0, 0.14, fall) * smoothstep(1.0, 0.82, fall) * 0.92);
+    }
+    // A small face shows five of the stars, a large one all ten
+    for (int i = 0; i < 10; i++) {
+        float seed = float(i);
+        float own = hash(seed + 3.0);
+        vec4 odds = fract(own * vec4(7.31, 13.7, 23.9, 41.3));
+        float fall = fract(t * (0.022 + 0.02 * own) + odds.x);
+        float far = mix(0.84, 0.05, pow(fall, 1.25));
+        float way = -(odds.y * tau + t * 0.16 + 4.5 * fall * fall);
+        vec2 star = flat_ - far * vec2(cos(way), sin(way));
+        star.y *= 0.74;
+        float big = (0.026 + 0.022 * odds.z) * (1.0 + 0.9 * small);
+        float shine = smoothstep(big + fine, big - fine, length(star)) * smoothstep(0.0, 0.1, fall) * smoothstep(1.0, 0.85, fall) * (1.0 - small * step(4.5, seed));
+        night = mix(night, mix(vec3(0.72, 0.72, 0.9), vec3(1.0), step(0.45, odds.w)), shine * (0.78 + 0.22 * sin(t * 1.7 + seed * 2.1)));
+    }
+    return night;
+}
+
 void main() {
     vec4 cover = texture(glassMap, vUv);
     float glass = cover.a;
@@ -502,7 +551,13 @@ function createFace(slot, onLost) {
             // Asking for the program before the driver has built it would hold the page up
             const parallel = gl.getExtension("KHR_parallel_shader_compile")
             while (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) await nextFrame()
-            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("The face's shader did not build")
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+                throw new Error(
+                    `The face did not build: ${gl
+                        .getAttachedShaders(program)
+                        .map((one) => gl.getShaderInfoLog(one))
+                        .join(" ")}`,
+                )
             gl.useProgram(program)
             for (const [unit, name] of Object.keys(PARTS).entries()) {
                 gl.activeTexture(gl.TEXTURE0 + unit)
@@ -892,7 +947,11 @@ export function mountFluxerlyMascot(section) {
         else if (onScreen && !living && !failed) {
             const made = (living = createLiving(conductor, mascot, slot, fail))
             failed = !made
-            made?.ready.then(follow, () => living === made && fail())
+            made?.ready.then(follow, (error) => {
+                if (living !== made) return
+                console.warn("The conductor stays a picture", error)
+                fail()
+            })
         }
         const moves = Boolean(onScreen && !document.hidden && living?.shown)
         if (moves === Boolean(frame)) return

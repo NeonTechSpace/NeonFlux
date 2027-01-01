@@ -3,14 +3,24 @@
 import { mix, smooth } from "./gl.js"
 
 const THING_VS = `#version 300 es
-uniform vec4 AT;uniform vec2 VIEWPORT;uniform float ROLL;out vec2 uv;out vec2 px;
-void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);uv=c;vec2 d=(c-.5)*AT.zw;float s=sin(ROLL),k=cos(ROLL);px=AT.xy+vec2(d.x*k-d.y*s,d.x*s+d.y*k);gl_Position=vec4(px.x/VIEWPORT.x*2.-1.,1.-px.y/VIEWPORT.y*2.,0,1);}`
+uniform vec4 AT;uniform vec2 VIEWPORT;uniform float ROLL,ROOM;out vec2 uv;out vec2 px;
+void main(){vec2 c=(vec2(gl_VertexID&1,gl_VertexID>>1)-.5)*ROOM;uv=c+.5;vec2 d=c*AT.zw;float s=sin(ROLL),k=cos(ROLL);px=AT.xy+vec2(d.x*k-d.y*s,d.x*s+d.y*k);gl_Position=vec4(px.x/VIEWPORT.x*2.-1.,1.-px.y/VIEWPORT.y*2.,0,1);}`
 
 const THING_FS = `#version 300 es
-precision highp float;in vec2 uv;in vec2 px;uniform sampler2D ART;uniform vec4 LAMP;uniform vec3 LIGHT,TINT;uniform float ROLL,DEEP,SOFT,DIM,NEAR;out vec4 o;
+precision highp float;in vec2 uv;in vec2 px;uniform sampler2D ART;uniform vec4 AT,LAMP;uniform vec3 LIGHT,TINT;uniform float ROLL,DEEP,SOFT,DIM,NEAR,T;out vec4 o;
+bool on(vec2 p){return all(lessThan(abs(p-.5),vec2(.5)));}
 float a(vec2 p){return textureLod(ART,p,3.6).a;}
+// The light of a thing that is pointed at. It lies around the thing and never on its paint: close to its outline it is bright, it reaches far
+// out in soft steps, and one stretch of it runs round the outline like the current around the box
+float shape(vec2 p,float soft,float edge){vec2 d=min(p,1.-p);return textureLod(ART,p,soft).a*smoothstep(0.,edge,min(d.x,d.y));}
+vec3 glow(){
+  vec2 wide=AT.zw/max(AT.z,AT.w);vec3 k=vec3(0);
+  for(int i=0;i<16;i++){vec2 way=vec2(cos(float(i)*.3927),sin(float(i)*.3927))/wide;k+=vec3(shape(uv+way*.03,2.,.015),shape(uv+way*.11,3.5,.06),shape(uv+way*.23,4.5,.14));}
+  k/=16.;vec2 d=(uv-.5)*wide;float run=pow(.5+.5*cos(atan(d.y,d.x)-T*1.5),3.)*smoothstep(.02,.3,length(d)),end=1.-smoothstep(.6,.96,length(d));
+  return (mix(TINT,vec3(1.),.45)*k.x*k.x*(.5+.7*run)+TINT*(k.y*k.y*(.8+.7*run)+pow(k.z,1.4)*(.8+.45*run)))*NEAR*end;
+}
 void main(){
-  vec4 s=texture(ART,uv,SOFT);if(s.a<.004&&NEAR<.01){o=vec4(0);return;}
+  vec4 s=on(uv)?texture(ART,uv,SOFT):vec4(0);vec3 halo=NEAR>.01?glow()*(1.-s.a):vec3(0);if(s.a<.004){o=vec4(halo,0);return;}
   // The outline of the picture stands in for its shape, which is enough for a rim of light on the side that faces the box
   float e=.035;vec2 n=vec2(a(uv-vec2(e,0))-a(uv+vec2(e,0)),a(uv-vec2(0,e))-a(uv+vec2(0,e)));
   float k=cos(ROLL),z=sin(ROLL);n=vec2(n.x*k-n.y*z,n.x*z+n.y*k);
@@ -19,9 +29,10 @@ void main(){
   c=mix(c,vec3(.075,.085,.25)*s.a,DEEP*.42);
   c+=(LIGHT*rim*1.05*glow+LIGHT*s.rgb*glow*.34)*s.a;
   c+=TINT*rim*.30*s.a*(1.-DEEP*.6);
-  c+=TINT*NEAR*.10*s.rgb;
+  // Its paint gets brighter, and keeps all its lines and shadows
+  c*=1.+.14*NEAR;c+=mix(TINT,vec3(1.),.3)*rim*.5*NEAR*s.a;
   float shade=1.-DIM*.62;c*=shade;
-  o=vec4(c,s.a);
+  o=vec4(c+halo,s.a);
 }`
 
 const DUST_VS = `#version 300 es
@@ -139,7 +150,7 @@ export function float({ things, field, mouth, inside, out, clock, time, pointer 
 }
 
 /** Draws one thing. `lamp` is the opening of the box, in CSS pixels, with how far and how strongly it shines */
-export function drawThing(gl, { u, use }, { texture, at, wide, high, size, lamp, light, tint, dim, near }) {
+export function drawThing(gl, { u, use }, { texture, at, wide, high, size, lamp, light, tint, dim, near, time }) {
     use()
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -156,6 +167,8 @@ export function drawThing(gl, { u, use }, { texture, at, wide, high, size, lamp,
     gl.uniform1f(u.SOFT, deep * 1.1 - 0.35)
     gl.uniform1f(u.DIM, dim)
     gl.uniform1f(u.NEAR, near)
+    gl.uniform1f(u.T, time)
+    gl.uniform1f(u.ROOM, near > 0.01 ? 2 : 1)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

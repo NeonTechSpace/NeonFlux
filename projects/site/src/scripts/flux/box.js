@@ -43,7 +43,7 @@ const boxShader = (front, lite, shut = false) => `#version 300 es
 #define WAVES ${lite ? 1 : 4}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform vec2 GAP;uniform float EAT,DOWN,SINCE;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec4 FACE;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform vec2 GAP;uniform float EAT,DOWN,SINCE;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 ${NOISE}
@@ -392,6 +392,8 @@ void main(){
 #endif
   }
 #if FRONT==1
+  // In front of whoever stands in the box the edges of the glass are only faint, so none of them cuts through his face
+  vec2 head=abs(sp-FACE.xy)/FACE.zw;head*=head*head;acc*=1.-.8*(1.-SEAL)*smoothstep(.8,.35,dot(head,head));
   if(lidHere)acc=over(acc,lidLayer(ro,rd,a2,b2,na2,nb2,cov2));
 #else
   // The lid and the box share one edge at the hinge. Drawn by both, its pixels never add up to a clean line, so it gets one of its own
@@ -661,6 +663,8 @@ export function drawBox(
         door,
         sway = LEVEL,
         art,
+        // Who stands in it: his middle, and half his width and height
+        face = [0, -9, 1, 1],
     },
 ) {
     use()
@@ -699,6 +703,7 @@ export function drawBox(
     gl.uniform1f(u.OPEN, open)
     gl.uniform1f(u.LIGHT, light)
     gl.uniform1f(u.FADE, fade)
+    gl.uniform4fv(u.FACE, face)
     gl.uniform1f(u.THROUGH, door ? 0 : 1)
     if (door) setDoor(gl, u, door)
     gl.enable(gl.BLEND)

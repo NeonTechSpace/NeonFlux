@@ -442,7 +442,8 @@ test("Every lamp is in a page, and a light never comes without its object", () =
         assert.ok(before, `The light ${src} has no object under it`)
         used.add(src)
     }
-    const drawn = readdirSync(join(dist, "art/lights")).map((name) => name.replace(".avif", ""))
+    const lights = join(dist, "art/lights"),
+        drawn = existsSync(lights) ? readdirSync(lights).map((name) => name.replace(".avif", "")) : []
     assert.deepEqual(used, new Set(drawn))
 })
 test("Every feature page has its object, one working example, what to type, what to know and the way on", () => {

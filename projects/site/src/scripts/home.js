@@ -185,8 +185,12 @@ let come = -1,
     waited = 0,
     breath = -Math.PI / 2,
     usual = 1 / 60
-// Pictures of the things that wait for their turn on the graphics chip
-const arrived = []
+// Pictures of the things that wait for their turn on the graphics chip, and how many of them are not on it yet. The box waits for them before it
+// opens, so whoever opens it finds everything in it already, but never for longer than this, in milliseconds
+const arrived = [],
+    PATIENCE = 2500
+let missing = Infinity,
+    asked = 0
 const swing = createSway()
 // How many units the place for a standing door is high. The still picture of it is made for the same
 const DOOR_HIGH = 5.1
@@ -311,15 +315,18 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
             warming = warm < 1 || Boolean(made.pull) || patience < 0
         }
     }
-    // The things get onto the graphics chip one at a time, and never while the box comes in
-    if (arrived.length && (born >= BIRTH || wanted)) {
+    // The things get onto the graphics chip one at a time, and never while the box comes in. Once somebody waits for them they hurry
+    for (let n = wanted ? 4 : born >= BIRTH ? 1 : 0; n > 0 && arrived.length; n--) {
         const [thing, picture] = arrived.shift()
         if (thing) thing.texture = pictureTexture(gl, picture)
         else figure = pictureTexture(gl, picture)
+        missing--
     }
+    if (wanted && opens) asked ||= performance.now()
+    const packed = missing <= 0 || performance.now() - asked > PATIENCE
     const whole = born >= BIRTH,
         birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.45) })
-    if (opens && whole && come !== wanted) {
+    if (opens && whole && come !== wanted && (!wanted || packed)) {
         // Whoever is already on the way down gets to see it open too
         const hurry = 1 + 1.4 * smooth(100, 700, gone)
         pace = mix(pace, wanted ? hurry / OPENS : -1 / CLOSES, 1 - Math.exp(-dt * 5))
@@ -357,7 +364,8 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     const rect = { left: layout.left, top: top + layout.top, width: layout.width, height: layout.height },
         field = fieldFor(rect)
     const open = smooth(0.05, 0.42, come),
-        seal = locked ? 0 : 1 - smooth(0.12, 0.44, come),
+        // The sides turn to glass from the moment the lid lifts
+        seal = locked ? 0 : 1 - smooth(0.05, 0.4, come),
         light = locked ? 0.25 : smooth(0.02, 0.3, come),
         grow = smooth(0.2, 0.76, come),
         out = Math.min(1, Math.max(0, (come - 0.24) / 0.7)),
@@ -453,6 +461,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
             tint: thing.tint,
             dim: hush * (1 - thing.near),
             near: thing.near,
+            time,
         })
     }
     const room = { side: (rect.width / 2 - 12) / box.scale, high: (box.y - top - layout.words) / box.scale - 0.14 },
@@ -499,7 +508,9 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     if (warming) warmUp({ gl, made, frame, body, box, tall: field.tall, room })
     if (!ready) return
     root.classList.add("boxed")
-    const closed = seal === 1 && open === 0
+    const closed = seal === 1 && open === 0,
+        // The private box is empty of him
+        conductor = figure && made.figure && !closed && !locked ? figureAt({ pose, pointer, time: alive }) : null
     const layer = (program, tight = false) =>
         program &&
         // Until it is at the door it is only in the picture behind the pane
@@ -512,26 +523,27 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
             fade: (tight ? 1 : birth.here) * (cameThrough ? 1 : smooth(0, 0.35, shown)),
             tight,
             door: passing ? door : undefined,
+            face: conductor ? [conductor.x, conductor.y, ...conductor.half] : undefined,
         })
     states.sort((a, b) => a.depth - b.depth)
     for (const state of states) if (!state.boxed && state.depth < 0 && state.i !== held) show(state)
     layer(closed ? made.under : made.back)
-    // What is still in the box is behind the conductor or before him
+    // What is still in the box is behind the conductor or before him. All of it lies there from the first gap under the lid on
     const inBox = (before) => states.forEach((state) => state.boxed && state.depth > 0 === before && show(state))
-    if (seal < 1) inBox(false)
-    const risen = locked ? 0 : smooth(0.16, 0.7, come)
-    if (risen && figure && made.figure)
-        drawFigure(gl, made.figure, {
-            texture: figure,
-            view: box,
-            size,
-            state: figureAt({ risen, pose, yaw, pointer, time: alive }),
-            time: alive,
-            lamp: light,
-            dim: hush,
-            here: smooth(0.16, 0.3, come),
-        })
-    if (seal < 1) inBox(true)
+    if (!closed) {
+        inBox(false)
+        if (conductor)
+            drawFigure(gl, made.figure, {
+                texture: figure,
+                view: box,
+                size,
+                state: conductor,
+                time: alive,
+                lamp: light,
+                dim: hush,
+            })
+        inBox(true)
+    }
     layer(closed ? made.shut : made.front, closed)
     if (passing && arrives && made.pull) drawDoor(gl, made.pull, frame)
     if (made.dust)
@@ -558,11 +570,14 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         }
         style.transform = `translate(${state.x - rect.left}px,${state.y - rect.top}px) translate(-50%,-50%)`
         style.zIndex = String(state.i === held ? 99 : Math.round(20 + state.depth * 18))
-        // The name opens away from the box, or towards it where the screen ends
-        const fromLeft = state.x - rect.left,
-            outside = fromLeft < rect.width / 2,
-            space = (outside ? fromLeft : rect.width - fromLeft) - reach / 2
-        thing.link.toggleAttribute("data-left", space > 210 ? outside : !outside)
+        // The name opens away from the box, or towards it where the screen ends. Its side is settled before it shows, for the size the
+        // thing has then, and stays until it is gone again, so it never jumps over
+        if (state.i !== held && thing.near < 0.02) {
+            const fromLeft = state.x - rect.left,
+                outside = fromLeft < rect.width / 2,
+                space = (outside ? fromLeft : rect.width - fromLeft) - Math.min(thing.most, state.size * 1.34) / 2
+            thing.link.toggleAttribute("data-left", space > 210 ? outside : !outside)
+        }
         thing.link.toggleAttribute("data-out", state.gone > 0.7)
     }
 }
@@ -609,18 +624,16 @@ async function fillBox(gl) {
         }
         return
     }
-    for (const thing of things)
-        void fetch(thing.link.dataset.art)
+    missing = things.length + 1
+    const fill = (thing, src) =>
+        fetch(src)
             .then((answer) => answer.blob())
             .then((blob) => createImageBitmap(blob))
             .then((picture) => arrived.push([thing, picture]))
-            .catch(() => {})
-    // Without his picture the open box is empty, as it is without its things
-    void fetch("/art/figure.avif")
-        .then((answer) => answer.blob())
-        .then((blob) => createImageBitmap(blob))
-        .then((picture) => arrived.unshift([null, picture]))
-        .catch(() => {})
+            // The box does not wait for a picture that never comes
+            .catch(() => missing--)
+    void fill(null, "/art/figure.avif")
+    for (const thing of things) void fill(thing, thing.link.dataset.art)
 }
 async function start() {
     showLine()
@@ -652,6 +665,7 @@ async function start() {
             for (const thing of things) thing.texture = null
             crew = shape = words = art = figure = null
             arrived.length = 0
+            missing = Infinity
             // They are gone with the graphics chip, and asked for again when it is back
             pictures = null
             warm = 0
