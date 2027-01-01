@@ -622,8 +622,8 @@ main {
 .outline {
     view-transition-name: outline;
 }
-.prose-overview img,
-.way img {
+.prose-overview > *,
+.way > img {
     view-transition-name: object;
 }
 .side-links,
@@ -747,7 +747,7 @@ main {
     justify-items: center;
     min-width: calc(150px * var(--fs));
 }
-.prose-overview img {
+.prose-overview > * {
     width: auto;
     max-width: calc(170px * var(--fs));
     height: calc(150px * var(--fs));
@@ -757,7 +757,7 @@ main {
     /* It floats on the pool of light under it */
     animation: afloat 6.5s ease-in-out infinite;
 }
-a.prose-overview:hover img {
+a.prose-overview:hover > * {
     scale: 1.07;
 }
 @keyframes afloat {

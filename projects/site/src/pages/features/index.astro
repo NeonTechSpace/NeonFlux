@@ -33,7 +33,7 @@ const pageOf = (slug) => {
             {
                 AREAS.map((area) => (
                     <section style={areaStyle(area)}>
-                        <Picture src={`/art/things/${art[area.id]}.avif`} eager />
+                        <Picture src={`/art/things/${art[area.id]}.avif`} eager lit />
                         <h2>{area.name}</h2>
                         <ul>
                             {rows(area).map(([slug, name, line]) => (

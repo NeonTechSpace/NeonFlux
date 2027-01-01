@@ -46,9 +46,7 @@
     }
     .lost:has(.lost-ways .main:hover) .floor {
         transform: scale(1.1);
-        background:
-            radial-gradient(closest-side, rgb(0 0 0 / 0.52), transparent 58%),
-            radial-gradient(closest-side, #867dff6b, #4d80ff34 55%, transparent);
+        background: radial-gradient(closest-side, rgb(0 0 0 / 0.52), transparent 58%);
     }
 }
 
@@ -86,24 +84,12 @@
     height: calc(var(--s) * 0.5);
     translate: -50% 0;
     border-radius: 50%;
-    background:
-        radial-gradient(closest-side, rgb(0 0 0 / 0.56), transparent 58%),
-        radial-gradient(closest-side, rgb(124 146 255 / 0.36), rgb(176 112 255 / 0.18) 54%, transparent);
+    background: radial-gradient(closest-side, rgb(0 0 0 / 0.56), transparent 58%);
     box-shadow: 0 14px 36px -10px rgb(0 0 0 / 0.72);
     transition:
         transform 240ms var(--move),
         background 240ms var(--move),
         box-shadow 220ms var(--move);
-}
-.floor::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    opacity: 0;
-    will-change: opacity;
-    background: radial-gradient(closest-side, #9dbcff73, #6d63ff40 58%, transparent);
 }
 .tilt {
     position: absolute;
@@ -186,16 +172,10 @@
 .left {
     transform: rotateY(-90deg) translateZ(calc(var(--s) / 2));
 }
-/* A faint dried-flux sheen on the floor of the open box, showing it is empty */
+/* The bare floor of the open box, showing it is empty */
 .base {
     transform: rotateX(90deg) translateZ(calc(var(--s) / -2));
-    background: radial-gradient(
-        closest-side at 48% 52%,
-        rgb(174 202 255 / 0.42),
-        rgb(164 114 255 / 0.24) 44%,
-        rgb(255 122 192 / 0.12) 68%,
-        rgb(20 24 54 / 0.86)
-    );
+    background: linear-gradient(170deg, rgb(38 44 92 / 0.72), rgb(16 19 46 / 0.86));
 }
 /* The lid stands open, leaning back on the box's back edge */
 .lid {
@@ -220,9 +200,7 @@
     }
     .stage:hover .floor {
         transform: scale(1.14);
-        background:
-            radial-gradient(closest-side, rgb(0 0 0 / 0.5), transparent 58%),
-            radial-gradient(closest-side, #867dff75, #4d80ff38 55%, transparent);
+        background: radial-gradient(closest-side, rgb(0 0 0 / 0.5), transparent 58%);
     }
 }
 .stage:active {
@@ -237,9 +215,7 @@
 }
 .stage:focus-visible .floor {
     transform: scale(1.18);
-    background:
-        radial-gradient(closest-side, rgb(0 0 0 / 0.48), transparent 58%),
-        radial-gradient(closest-side, #9dbcff90, #6d63ff48 60%, transparent);
+    background: radial-gradient(closest-side, rgb(0 0 0 / 0.48), transparent 58%);
     box-shadow:
         0 0 0 2px rgb(157 188 255 / 0.65),
         0 14px 36px -10px rgb(0 0 0 / 0.72);
@@ -372,21 +348,9 @@
 .stage.hit .floor {
     animation: floor-pulse 420ms var(--move);
 }
-.stage.hit .floor::after {
-    animation: floor-glow 420ms var(--move);
-}
 @keyframes floor-pulse {
     30% {
         transform: scale(1.24);
-    }
-}
-@keyframes floor-glow {
-    0%,
-    100% {
-        opacity: 0;
-    }
-    30% {
-        opacity: 1;
     }
 }
 .reply {
@@ -452,7 +416,6 @@ html[data-still] .stage:hover .tilt {
 html[data-still] .stage.hit .tilt,
 html[data-still] .stage.hit .visitor,
 html[data-still] .stage.hit .floor,
-html[data-still] .stage.hit .floor::after,
 html[data-still] .stage.hit .wall::after,
 html[data-still] .stage.hit .lid::after,
 html[data-still] .reply.pop {

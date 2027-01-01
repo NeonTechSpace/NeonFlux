@@ -129,6 +129,8 @@ test("No page shows a picture larger than its own pixels divided by one and a ha
     for (const file of files.filter((name) => name.endsWith(".html"))) {
         const html = readFileSync(join(dist, file), "utf8")
         for (const [tag, src] of html.matchAll(/<img\b[^>]*\bsrc="(\/art\/[^"]+)"[^>]*>/g)) {
+            // A lamp's light has no edge that could blur, and it is as large as the object under it
+            if (src.startsWith("/art/lights/")) continue
             const [width, height] = pixels(src).map(Number)
             const real = `${src} has ${String(width)} by ${String(height)} pixels`
             seen++
@@ -427,6 +429,22 @@ test("The place under the reader's eyes is the smallest block there, or the near
     assert.equal(markAt(300, [box("gone", 280, 0)]), null)
 })
 
+test("Every lamp is in a page, and a light never comes without its object", () => {
+    const files = readdirSync(dist, { recursive: true }).map(String)
+    const html = files
+        .filter((name) => name.endsWith(".html"))
+        .map((name) => readFileSync(join(dist, name), "utf8"))
+        .join("\n")
+    const used = new Set()
+    for (const [, before, src] of html.matchAll(
+        /(<span class="lamplit[^>]*>\s*<img\b[^>]*>)?\s*<img\b[^>]*\bsrc="\/art\/lights\/([\w-]+)\.avif"/g,
+    )) {
+        assert.ok(before, `The light ${src} has no object under it`)
+        used.add(src)
+    }
+    const drawn = readdirSync(join(dist, "art/lights")).map((name) => name.replace(".avif", ""))
+    assert.deepEqual([...used].sort(), drawn.sort())
+})
 test("Every feature page has its object, one working example, what to type, what to know and the way on", () => {
     const descriptions = new Set()
     for (const feature of FE) {
@@ -434,7 +452,7 @@ test("Every feature page has its object, one working example, what to type, what
         const main = /<main id="main"[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
         const head = main.slice(0, main.indexOf('id="sample"'))
         assert.equal(/<h([1-6])\b[^>]*>/.exec(main)?.[1], "1", feature.d)
-        assert.match(head, /class="f-art"/, `${feature.d} shows no object`)
+        assert.match(head, /class="(?:lamplit )?f-art"/, `${feature.d} shows no object`)
         const guide = featureDocs(feature)[0][0]
         assert.ok(head.includes(`href="${guide}"`) && head.includes('href="/docs/self-hosting/overview/#install"'))
         assert.ok(main.includes(featureArea(feature).color), `${feature.d} does not wear its area's color`)

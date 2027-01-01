@@ -369,7 +369,7 @@
     width: calc(var(--high) * 0.47);
     margin: calc(var(--high) * 0.16) 0 0;
     translate: -4% 0;
-    filter: drop-shadow(0 30px 30px rgb(3 4 16 / 0.6)) drop-shadow(0 0 26px rgb(96 120 255 / 0.3));
+    filter: drop-shadow(0 30px 30px rgb(3 4 16 / 0.6));
     animation: hover-there 6.5s ease-in-out infinite alternate;
 }
 .origin .fx-conductor::before {

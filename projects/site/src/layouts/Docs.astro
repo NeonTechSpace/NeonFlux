@@ -20,6 +20,7 @@ import { docsIndexGraph, featureShare, pageGraph, techArticleGraph } from "../se
 import travel from "../scripts/travel.js?raw"
 import "../styles/fonts.css"
 import "../styles/stream.css"
+import "../styles/lamp.css"
 import "../styles/foot.css"
 import "../styles/travel.css"
 import "../styles/docs.css"
@@ -240,11 +241,11 @@ const speculation = {
                             object &&
                                 (matchingFeature ? (
                                     <a class="prose-overview" href={featurePath(matchingFeature)} data-pagefind-ignore>
-                                        <Picture src={object} alt={`${matchingFeature.n}, with a working example`} eager />
+                                        <Picture src={object} alt={`${matchingFeature.n}, with a working example`} eager lit />
                                     </a>
                                 ) : (
                                     <span class="prose-overview">
-                                        <Picture src={object} eager />
+                                        <Picture src={object} eager lit />
                                     </span>
                                 ))
                         }

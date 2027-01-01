@@ -10,6 +10,7 @@ import heroCss from "../styles/home-critical.css?inline"
 import fontCss from "../styles/fonts.css?inline"
 import footCss from "../styles/foot.css?inline"
 import siteCss from "../styles/site.css?inline"
+import lampCss from "../styles/lamp.css?inline"
 import streamCss from "../styles/stream.css?inline"
 import travelCss from "../styles/travel.css?inline"
 import travel from "../scripts/travel.js?raw"
@@ -53,7 +54,7 @@ const speculation = {
         }
         {index && <script src="../scripts/features.js"></script>}
         {!hero && !index && <script src="../scripts/feature.js"></script>}
-        <style is:inline set:html={fontCss + siteCss + streamCss + footCss + travelCss + (hero ? heroCss : "")} />
+        <style is:inline set:html={fontCss + siteCss + lampCss + streamCss + footCss + travelCss + (hero ? heroCss : "")} />
         <link id="rest-css" rel="stylesheet" href={restCssUrl} media={hero ? "print" : "all"} />
         {hero && <noscript><link rel="stylesheet" href={restCssUrl} /></noscript>}
         <script is:inline>

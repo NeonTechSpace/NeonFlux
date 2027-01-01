@@ -1,21 +1,44 @@
 ---
-// Any painted picture. Its own pixels limit how large it can get, whatever the styles around it ask for
-import { limitOf, sizeOf } from "../pictures.js"
+// Any painted picture. Its own pixels limit how large it can get, whatever the styles around it ask for. With `lit` the lamp of its object
+// shines too, if it has one: a small baked light in the same box, which only changes its opacity, see scripts/lamps.js
+import { lampOf, limitOf, sizeOf } from "../pictures.js"
 
-const { src, alt = "", eager = false, decoding = "async", class: className, ...rest } = Astro.props
+const { src, alt = "", eager = false, lit = false, decoding = "async", class: className, ...rest } = Astro.props
 const [width, height] = sizeOf(src)
 const [mostWide, mostHigh] = limitOf(src)
+const lamp = lit ? lampOf(src) : undefined
+const limits = `max-width:min(100%,${mostWide}px);max-height:${mostHigh}px`
+const picture = {
+    src,
+    alt,
+    width,
+    height,
+    loading: eager ? undefined : "lazy",
+    fetchpriority: eager ? "high" : undefined,
+    decoding,
+    style: limits,
+    ...rest,
+}
 ---
 
-<img
-    class={className}
-    {src}
-    {alt}
-    {width}
-    {height}
-    style={`max-width:min(100%,${mostWide}px);max-height:${mostHigh}px`}
-    loading={eager ? undefined : "lazy"}
-    fetchpriority={eager ? "high" : undefined}
-    {decoding}
-    {...rest}
-/>
+{
+    lamp ? (
+        <span class:list={["lamplit", className]} style={`aspect-ratio:${width}/${height};${limits}`}>
+            <img {...picture} />
+            <img
+                class="lamp"
+                data-burns={lamp.burns}
+                src={lamp.src}
+                alt=""
+                width="480"
+                height="480"
+                style={lamp.style}
+                loading="lazy"
+                decoding="async"
+                fetchpriority="low"
+            />
+        </span>
+    ) : (
+        <img class={className} {...picture} />
+    )
+}

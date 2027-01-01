@@ -7,7 +7,7 @@
         if (still()) return viewTransition.skipTransition()
         // The text that leaves fades where it stands. An object the reader has scrolled past stays behind instead of flying in
         document.getElementById("content")?.style.setProperty("view-transition-name", "leaving")
-        for (const art of document.querySelectorAll(".f-art, .prose-overview img, .way img")) {
+        for (const art of document.querySelectorAll(".f-art, .prose-overview > *, .way > img")) {
             const { top, bottom } = art.getBoundingClientRect()
             if (bottom < 0 || top > innerHeight) art.style.viewTransitionName = "none"
         }

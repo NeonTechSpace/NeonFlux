@@ -1,6 +1,7 @@
 // The top bar and the features menu, shared by the homepage and the feature pages
 import { wakeConductor } from "./conductor.js"
 import { startFalls } from "./falls.js"
+import { lightLamps } from "./lamps.js"
 import { isStill, startMotion } from "./motion.js"
 import { layShades } from "./shades.js"
 
@@ -136,7 +137,7 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
 
     /* ---------- the picked object travels to its own page ---------- */
     document.addEventListener("click", (event) => {
-        const picture = event.target.closest?.('a[href^="/features/"]')?.querySelector("img")
+        const picture = event.target.closest?.('a[href^="/features/"]')?.querySelector(".lamplit, img")
         if (!picture || isStill()) return
         for (const old of document.querySelectorAll(".f-art")) old.style.viewTransitionName = "none"
         picture.style.viewTransitionName = "object"
@@ -145,5 +146,6 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
     wakeConductor()
     layShades()
     startFalls()
+    lightLamps()
     return { showMotion }
 }

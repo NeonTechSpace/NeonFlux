@@ -226,20 +226,8 @@
     object-fit: contain;
     filter: drop-shadow(0 34px 44px rgb(0 0 0 / 0.55));
 }
-.gate::before {
-    content: "";
-    position: absolute;
-    width: 90%;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: radial-gradient(closest-side, rgb(var(--c-rgb) / 0.5), transparent);
-    opacity: 0;
-}
 .gate.struck .gate-art {
     animation: struck 520ms var(--spring);
-}
-.gate.struck::before {
-    animation: flash 620ms ease-out;
 }
 @keyframes struck {
     0% {
@@ -249,19 +237,10 @@
         translate: 16px 0;
         rotate: 2.5deg;
         scale: 1.03;
+        filter: drop-shadow(0 34px 44px rgb(0 0 0 / 0.55)) brightness(1.45);
     }
     100% {
         translate: 0 0;
-    }
-}
-@keyframes flash {
-    0% {
-        opacity: 1;
-        scale: 0.6;
-    }
-    100% {
-        opacity: 0;
-        scale: 1.5;
     }
 }
 /* A message that is stopped at the channel itself dents the light at its rim */

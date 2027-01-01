@@ -76,6 +76,44 @@ export const GUIDE_ART = {
     "self-hosting/keeping-it-running": "guides/gauge.avif",
 }
 
+/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see
+ * styles/lamp.css. The light in public/art/lights/ starts at the painted lamp itself and is baked with scripts/icon-lights.mjs of Fluxerly.js, where the paintings come from */
+const LAMPS = {
+    beacon: "warns",
+    bell: "calls",
+    bot: "starts",
+    campfire: "flickers",
+    crystals: "swells",
+    door: "swells",
+    gauge: "starts",
+    gift: "swells",
+    globe: "starts",
+    headphones: "calls",
+    keycap: "starts",
+    keycard: "starts",
+    lighthouse: "swells",
+    megaphone: "calls",
+    radio: "calls",
+    rocket: "flickers",
+    server: "starts",
+    signal: "warns",
+    sliders: "starts",
+    star: "swells",
+}
+/** The light of a picture's object, with how it burns and its size on the picture in percent. It reaches past the object on every side */
+export function lampOf(src) {
+    const name = src.match(/([\w-]+)\.\w+$/)[1]
+    if (!LAMPS[name]) return undefined
+    const [width, height] = sizeOf(src)
+    // A light is drawn for an object 624 pixels long in the middle of 960
+    const across = (Math.max(width, height) * 960) / 624
+    return {
+        src: `/art/lights/${name}.avif`,
+        burns: LAMPS[name],
+        style: `width:${((across / width) * 100).toFixed(2)}%;height:${((across / height) * 100).toFixed(2)}%`,
+    }
+}
+
 const folder = join(process.cwd(), "public")
 const known = new Map()
 

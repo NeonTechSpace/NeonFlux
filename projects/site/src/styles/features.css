@@ -49,11 +49,11 @@
 .areas section:not(:has(li:not([hidden]))) {
     visibility: hidden;
 }
-.areas img {
+.areas section > :is(img, .lamplit) {
     width: auto;
     height: calc(92px * var(--fs));
     object-fit: contain;
-    filter: drop-shadow(0 14px 20px rgb(var(--c-rgb) / 0.35));
+    filter: drop-shadow(0 14px 18px rgb(0 0 0 / 0.5));
 }
 .areas h2 {
     margin: 18px 0 10px;
@@ -70,7 +70,7 @@
     color: #d9dcef;
     font-weight: 500;
 }
-.areas span {
+.areas a span {
     display: block;
     color: var(--faint);
     font-size: 0.86em;
@@ -83,7 +83,7 @@
 }
 @media (hover: hover) {
     @container nf (min-width: 1121px) {
-        .areas span {
+        .areas a span {
             position: absolute;
             left: var(--gut);
             top: calc(330px * var(--fs) + 1cqw);
