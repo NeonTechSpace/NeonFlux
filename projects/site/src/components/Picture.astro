@@ -24,7 +24,7 @@ const picture = {
 
 {
     lamp ? (
-        <span class:list={["lamplit", className]} style={`aspect-ratio:${width}/${height};${limits}`}>
+        <span class:list={["lamplit", className]} style={`aspect-ratio:${width}/${height};${limits.replace("100%", "var(--room,100%)")}`}>
             <img {...picture} />
             <img
                 class="lamp"

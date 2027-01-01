@@ -100,14 +100,14 @@ const graph = featurePageGraph({
                     <li><a {href} target={href.startsWith("http") ? "_blank" : undefined} rel={href.startsWith("http") ? "noopener" : undefined}>{label}</a></li>
                 ))}
             </ul>
-            <nav class="nxs" aria-label="Other features">
+            <nav class="nxs" aria-label="Other features" data-lit-when-pointed-at>
                 {
                     [
                         ["Previous", previous],
                         ["Next", next],
                     ].map(([label, item]) => (
                         <a href={featurePath(item)} style={areaStyle(featureArea(item))}>
-                            <Art of={item.k} small />
+                            <Art of={item.k} small lit />
                             <b>{label}: {item.n}</b>
                         </a>
                     ))

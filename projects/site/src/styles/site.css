@@ -455,7 +455,7 @@ html {
     font-weight: 600;
     line-height: 1.2;
 }
-.fmp a img {
+.fmp a > :is(img, .lamplit) {
     flex: none;
     width: 40px;
     height: 44px;
@@ -517,7 +517,7 @@ html {
         padding: 4px 8px;
         font-size: 16px;
     }
-    .fmp a img {
+    .fmp a > :is(img, .lamplit) {
         width: 32px;
         height: 36px;
     }

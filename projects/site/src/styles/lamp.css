@@ -10,7 +10,7 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
-    filter: drop-shadow(0 18px 24px rgb(0 0 0 / 0.5));
+    filter: var(--cast, drop-shadow(0 18px 24px rgb(0 0 0 / 0.5)));
 }
 .lamplit > .lamp {
     position: absolute;
@@ -29,9 +29,22 @@
 .lamplit > .lamp[data-held] {
     opacity: 1;
 }
+/* Where many small objects stand side by side, none comes on by itself */
+[data-lit-when-pointed-at] .lamplit {
+    --cast: none;
+}
+[data-lit-when-pointed-at] .lamplit > .lamp {
+    transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-lit-when-pointed-at] a:is(:hover, :focus-visible) .lamplit > .lamp {
+    opacity: 1;
+}
 /* Dark for a good part of its time, and only the fire never goes out */
 html:not([data-still]) .lamplit > .lamp[data-on][data-burns="swells"]:not([data-held]) {
     animation: lamp-swells 7.5s ease-in-out infinite;
+}
+html:not([data-still]) .lamplit > .lamp[data-on][data-burns="gleams"]:not([data-held]) {
+    animation: lamp-gleams 13s ease-in-out infinite;
 }
 html:not([data-still]) .lamplit > .lamp[data-on][data-burns="starts"]:not([data-held]) {
     animation: lamp-starts 8.5s linear infinite;
@@ -53,6 +66,18 @@ html:not([data-still]) .lamplit > .lamp[data-on][data-burns="flickers"]:not([dat
     }
     38%,
     54% {
+        opacity: 1;
+    }
+}
+/* One pass of light, and dark for most of its time */
+@keyframes lamp-gleams {
+    0%,
+    34%,
+    100% {
+        opacity: 0;
+    }
+    14%,
+    20% {
         opacity: 1;
     }
 }

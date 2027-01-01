@@ -19,7 +19,7 @@ const { current } = Astro.props
     <a class="opt" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
     <a class="opt cta" href={dashboardUrl}>{dashboardAction}</a>
     <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations"><i></i><span>Animations</span></button>
-    <div class="fmp" id="fmp" hidden>
+    <div class="fmp" id="fmp" hidden data-lit-when-pointed-at>
         {
             AREAS.map((area) => {
                 const own = FE.filter((feature) => feature.area === area.id)
@@ -30,7 +30,7 @@ const { current } = Astro.props
                             {own.map((feature) => (
                                 <li>
                                     <a href={featurePath(feature)} aria-current={feature.k === current ? "page" : undefined}>
-                                        <Art of={feature.k} small />
+                                        <Art of={feature.k} small lit />
                                         {feature.n}
                                     </a>
                                 </li>

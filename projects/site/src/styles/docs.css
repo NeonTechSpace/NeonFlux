@@ -625,7 +625,7 @@ main {
     view-transition-name: outline;
 }
 .prose-overview > *,
-.way > img {
+.way > :is(img, .lamplit) {
     view-transition-name: object;
 }
 .side-links,
@@ -1460,7 +1460,7 @@ html:not([data-bar-hidden]) .narrow {
     display: block;
     font-size: calc(19px * var(--fs));
 }
-.way img {
+.way > :is(img, .lamplit) {
     grid-area: 1 / 2 / 3 / 3;
     width: auto;
     height: calc(250px * var(--fs));
@@ -1886,7 +1886,7 @@ html:not([data-bar-hidden]) .narrow {
     .way li > :first-child {
         font-size: 23px;
     }
-    .way img {
+    .way > :is(img, .lamplit) {
         height: 200px;
         max-width: 26vw;
     }
@@ -2010,7 +2010,7 @@ html:not([data-bar-hidden]) .narrow {
         justify-items: start;
         gap: 2px;
     }
-    .way img {
+    .way > :is(img, .lamplit) {
         height: 170px;
     }
     .search {
@@ -2105,7 +2105,7 @@ html:not([data-bar-hidden]) .narrow {
         display: grid;
         justify-items: start;
     }
-    .way img {
+    .way > :is(img, .lamplit) {
         height: 150px;
     }
 }

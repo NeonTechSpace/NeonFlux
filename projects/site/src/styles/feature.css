@@ -893,7 +893,7 @@ html[data-still] .plus.new {
     min-height: 88px;
     border-radius: 14px;
 }
-.nxs img {
+.nxs a > :is(img, .lamplit) {
     width: 64px;
     height: 70px;
     object-fit: contain;
@@ -1477,7 +1477,7 @@ html[data-still] .plus.new {
     .nxs a {
         gap: 14px;
     }
-    .nxs img {
+    .nxs a > :is(img, .lamplit) {
         width: 58px;
     }
     .nxs b {
@@ -1554,6 +1554,10 @@ html[data-still] .plus.new {
     .f-top {
         grid-template-columns: fit-content(25cqw) minmax(0, 1fr);
         padding-top: 82px;
+    }
+    /* A picture on its own gives way to the title, and one under its light does so once its room is no share of the column itself */
+    .f-top > .lamplit {
+        --room: 25cqw;
     }
     .f-top h1 {
         font-size: clamp(32px, 11cqw, 54px);
@@ -1659,6 +1663,9 @@ html[data-still] .plus.new {
     .f-top {
         grid-template-columns: fit-content(calc(var(--fold-l) * 0.28)) minmax(0, 1fr);
         padding-right: calc(100% - var(--fold-l) - var(--fold-pad));
+    }
+    .f-top > .lamplit {
+        --room: calc(var(--fold-l) * 0.28);
     }
     .f-top h1 {
         font-size: clamp(32px, calc(var(--fold-l) * 0.112), 100px);

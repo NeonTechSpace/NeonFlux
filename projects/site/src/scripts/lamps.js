@@ -2,6 +2,8 @@
 // see styles/lamp.css, and stays on while it is pointed at. Nothing of it runs here in between
 export function lightLamps() {
     for (const [order, lamp] of document.querySelectorAll(".lamp").entries()) {
+        // Where many objects stand side by side, such as in the menu, a lamp only comes on by the stylesheet, while its object is pointed at
+        if (lamp.closest("[data-lit-when-pointed-at]")) continue
         const pictures = [lamp.previousElementSibling, lamp]
         const light = () => {
             if (pictures.every((picture) => picture.complete && picture.naturalWidth > 0)) lamp.dataset.on = ""

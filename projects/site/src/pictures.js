@@ -76,8 +76,8 @@ export const GUIDE_ART = {
     "self-hosting/keeping-it-running": "guides/gauge.avif",
 }
 
-/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see styles/lamp.css. Each is painted a second time
- *  with its lamp on, and public/art/lit/ holds what that painting has over the resting one, cut like it. Nothing else is ever laid over a painted
+/** How the light of each object comes on, by its file's name, see styles/lamp.css. One without a lamp, a flame or a screen of its own only gleams now
+ *  and then. Each is painted a second time lit, and public/art/lit/ holds what that painting has over the resting one, cut like it. Nothing else is ever laid over a painted
  *  object: A soft light drowns its lines and its shadows */
 const LAMPS = {
     bot: "starts",
@@ -94,6 +94,29 @@ const LAMPS = {
     sliders: "starts",
     keycard: "starts",
     door: "swells",
+    star: "swells",
+    scroll: "swells",
+    hourglass: "swells",
+    balloon: "swells",
+    book: "swells",
+    globe: "swells",
+    plug: "starts",
+    database: "starts",
+    switch: "starts",
+    clock: "starts",
+    bell: "calls",
+    megaphone: "calls",
+    headphones: "calls",
+    microphone: "calls",
+    ...Object.fromEntries(
+        [
+            ["badge", "gavel", "lifebuoy", "lock", "shield", "tags", "trophy"],
+            ["backpack", "ballot", "calendar", "chain", "compass", "crown", "dice", "drawer", "gears", "gift", "hash"],
+            ["key", "mailbox", "map", "package", "palette", "plane", "postcard", "stamp", "ticket", "tubes"],
+        ]
+            .flat()
+            .map((name) => [name, "gleams"]),
+    ),
 }
 /** What lies over a picture while its object's lamp is on, and how it burns */
 export function lampOf(src) {
