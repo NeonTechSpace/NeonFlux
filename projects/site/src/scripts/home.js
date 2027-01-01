@@ -44,8 +44,24 @@ const things = links.map((link, i) => {
         tint: rgb.split(" ").map((part) => part / 255),
         near: 0,
         texture: null,
+        // Painted with its lamp on, for a thing that has one, and how far that has come on
+        lit: null,
+        burn: 0,
     }
 })
+// The things that wait to be drawn with their lamps on. Their pictures are only asked for once somebody points at them
+const lighting = []
+const lightUp = (thing) => {
+    const src = thing?.link.dataset.lit
+    if (!src || thing.lit || thing.asked) return
+    thing.asked = true
+    fetch(src)
+        .then((answer) => answer.blob())
+        .then((blob) => createImageBitmap(blob))
+        .then((picture) => lighting.push([thing, picture]))
+        // Without it the thing only has the light around it, and the next time it is pointed at asks again
+        .catch(() => (thing.asked = false))
+}
 
 /* ---------- pointing at a thing brings it forward ---------- */
 let held = -1,
@@ -55,6 +71,7 @@ const hold = (next) => {
     links[held]?.classList.remove("held")
     links[next]?.classList.add("held")
     held = next
+    lightUp(things[next])
     areaLight(things[next]?.tint)
 }
 /* ---------- where things are, read again only when a size changes ---------- */
@@ -322,6 +339,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         else figure = pictureTexture(gl, picture)
         missing--
     }
+    for (const [thing, picture] of lighting.splice(0)) thing.lit = pictureTexture(gl, picture)
     if (wanted && opens) asked ||= performance.now()
     const packed = missing <= 0 || performance.now() - asked > PATIENCE
     const whole = born >= BIRTH,
@@ -452,6 +470,8 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         const long = Math.min(thing.most, state.size * (1 + thing.near * 0.34))
         drawThing(gl, made.thing, {
             texture: thing.texture,
+            lit: thing.lit,
+            burn: thing.burn,
             at: state,
             wide: long * thing.wide,
             high: long * thing.high,
@@ -559,6 +579,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     for (const state of states) {
         const thing = things[state.i]
         thing.near = mix(thing.near, state.i === held ? 1 : 0, 1 - Math.exp(-dt * 8))
+        thing.burn = mix(thing.burn, state.i === held && thing.lit ? 1 : 0, 1 - Math.exp(-dt * 8))
         if (state.i === held && !state.boxed) show(state)
         const reach = Math.min(thing.most, state.size * (1 + thing.near * 0.34)),
             { style } = thing.link
@@ -662,7 +683,11 @@ async function start() {
         onLost() {
             lost = true
             moves = !isStill()
-            for (const thing of things) thing.texture = null
+            for (const thing of things) {
+                thing.texture = thing.lit = null
+                thing.asked = false
+            }
+            lighting.length = 0
             crew = shape = words = art = figure = null
             arrived.length = 0
             missing = Infinity

@@ -7,7 +7,7 @@ uniform vec4 AT;uniform vec2 VIEWPORT;uniform float ROLL,ROOM;out vec2 uv;out ve
 void main(){vec2 c=(vec2(gl_VertexID&1,gl_VertexID>>1)-.5)*ROOM;uv=c+.5;vec2 d=c*AT.zw;float s=sin(ROLL),k=cos(ROLL);px=AT.xy+vec2(d.x*k-d.y*s,d.x*s+d.y*k);gl_Position=vec4(px.x/VIEWPORT.x*2.-1.,1.-px.y/VIEWPORT.y*2.,0,1);}`
 
 const THING_FS = `#version 300 es
-precision highp float;in vec2 uv;in vec2 px;uniform sampler2D ART;uniform vec4 AT,LAMP;uniform vec3 LIGHT,TINT;uniform float ROLL,DEEP,SOFT,DIM,NEAR,T;out vec4 o;
+precision highp float;in vec2 uv;in vec2 px;uniform sampler2D ART,LIT;uniform vec4 AT,LAMP;uniform vec3 LIGHT,TINT;uniform float ROLL,DEEP,SOFT,DIM,NEAR,T,BURN;out vec4 o;
 bool on(vec2 p){return all(lessThan(abs(p-.5),vec2(.5)));}
 float a(vec2 p){return textureLod(ART,p,3.6).a;}
 // The light of a thing that is pointed at. It lies around the thing and never on its paint: close to its outline it is bright, it reaches far
@@ -21,6 +21,8 @@ vec3 glow(){
 }
 void main(){
   vec4 s=on(uv)?texture(ART,uv,SOFT):vec4(0);vec3 halo=NEAR>.01?glow()*(1.-s.a):vec3(0);if(s.a<.004){o=vec4(halo,0);return;}
+  // A thing with a lamp of its own is painted once more with the lamp on, which lies over it while it is pointed at
+  if(BURN>.01){vec4 l=texture(LIT,uv,SOFT)*BURN;s.rgb=l.rgb+s.rgb*(1.-l.a);}
   // The outline of the picture stands in for its shape, which is enough for a rim of light on the side that faces the box
   float e=.035;vec2 n=vec2(a(uv-vec2(e,0))-a(uv+vec2(e,0)),a(uv-vec2(0,e))-a(uv+vec2(0,e)));
   float k=cos(ROLL),z=sin(ROLL);n=vec2(n.x*k-n.y*z,n.x*z+n.y*k);
@@ -29,8 +31,8 @@ void main(){
   c=mix(c,vec3(.075,.085,.25)*s.a,DEEP*.42);
   c+=(LIGHT*rim*1.05*glow+LIGHT*s.rgb*glow*.34)*s.a;
   c+=TINT*rim*.30*s.a*(1.-DEEP*.6);
-  // Its paint gets brighter, and keeps all its lines and shadows
-  c*=1.+.14*NEAR;c+=mix(TINT,vec3(1.),.3)*rim*.5*NEAR*s.a;
+  // Its paint gets brighter, and keeps all its lines and shadows. A lamp of its own does that by itself
+  c*=1.+.14*NEAR*(1.-BURN);c+=mix(TINT,vec3(1.),.3)*rim*.5*NEAR*s.a;
   float shade=1.-DIM*.62;c*=shade;
   o=vec4(c+halo,s.a);
 }`
@@ -150,12 +152,22 @@ export function float({ things, field, mouth, inside, out, clock, time, pointer 
 }
 
 /** Draws one thing. `lamp` is the opening of the box, in CSS pixels, with how far and how strongly it shines */
-export function drawThing(gl, { u, use }, { texture, at, wide, high, size, lamp, light, tint, dim, near, time }) {
+export function drawThing(
+    gl,
+    { u, use },
+    { texture, lit, burn, at, wide, high, size, lamp, light, tint, dim, near, time },
+) {
     use()
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, texture)
     const deep = Math.max(0, Math.min(1, -at.depth * 0.9)) * (1 - near)
     gl.uniform1i(u.ART, 0)
+    if (lit) {
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, lit)
+    }
+    gl.uniform1i(u.LIT, lit ? 1 : 0)
+    gl.uniform1f(u.BURN, lit ? burn : 0)
     gl.uniform4f(u.AT, at.x, at.y, wide, high)
     gl.uniform2f(u.VIEWPORT, size.width, size.height)
     gl.uniform1f(u.ROLL, at.roll)

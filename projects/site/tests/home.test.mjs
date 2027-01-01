@@ -129,8 +129,8 @@ test("No page shows a picture larger than its own pixels divided by one and a ha
     for (const file of files.filter((name) => name.endsWith(".html"))) {
         const html = readFileSync(join(dist, file), "utf8")
         for (const [tag, src] of html.matchAll(/<img\b[^>]*\bsrc="(\/art\/[^"]+)"[^>]*>/g)) {
-            // A lamp's light has no edge that could blur, and it is as large as the object under it
-            if (src.startsWith("/art/lights/")) continue
+            // An object painted with its lamp on lies over its resting picture, which has the limit
+            if (src.startsWith("/art/lit/")) continue
             const [width, height] = pixels(src).map(Number)
             const real = `${src} has ${String(width)} by ${String(height)} pixels`
             seen++
@@ -437,13 +437,12 @@ test("Every lamp is in a page, and a light never comes without its object", () =
         .join("\n")
     const used = new Set()
     for (const [, before, src] of html.matchAll(
-        /(<span class="lamplit[^>]*>\s*<img\b[^>]*>)?\s*<img\b[^>]*\bsrc="\/art\/lights\/([\w-]+)\.avif"/g,
+        /(<span class="lamplit[^>]*>\s*<img\b[^>]*>)?\s*<img\b[^>]*\bsrc="\/art\/lit\/([\w-]+)\.avif"/g,
     )) {
         assert.ok(before, `The light ${src} has no object under it`)
         used.add(src)
     }
-    const lights = join(dist, "art/lights"),
-        drawn = existsSync(lights) ? readdirSync(lights).map((name) => name.replace(".avif", "")) : []
+    const drawn = readdirSync(join(dist, "art/lit")).map((name) => name.replace(".avif", ""))
     assert.deepEqual(used, new Set(drawn))
 })
 test("Every feature page has its object, one working example, what to type, what to know and the way on", () => {

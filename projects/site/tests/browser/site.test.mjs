@@ -60,7 +60,8 @@ async function open(t, path, viewport, { still = true, routes = {}, ahead } = {}
     const context = await browser.newContext({ viewport, reducedMotion: still ? "reduce" : "no-preference" }),
         page = await context.newPage(),
         errors = []
-    page.setDefaultTimeout(15_000)
+    // A busy machine without a graphics card draws the box at three frames a second, and takes about 15 s to open it
+    page.setDefaultTimeout(60_000)
     page.on("pageerror", (error) => errors.push(error.message))
     for (const [pattern, handler] of Object.entries(routes)) await page.route(pattern, handler)
     if (ahead) await page.addInitScript(ahead)
@@ -356,6 +357,27 @@ test("The name of a thing that is pointed at never changes its side while it sho
         await page.waitForTimeout(350)
     }
     assert.deepEqual(await page.evaluate(() => globalThis.jumps), [])
+})
+
+test("The beacon around the box is asked for with its lamp on once it is pointed at, and not before", async (t) => {
+    const page = await open(t, "/", DESKTOP, { still: false })
+    const asked = []
+    page.on("request", (request) => request.url().endsWith("/art/lit/beacon.avif") && asked.push(request.url()))
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    // Without a pointer, which the things would pass under on their way out
+    await page.locator("#box").evaluate((box) => box.click())
+    await page.waitForFunction(() => document.querySelectorAll("#things a:not([data-out])").length === 0)
+    assert.equal(asked.length, 0)
+    const { x, y, width, height } = await page.locator('#things a[data-lit="/art/lit/beacon.avif"]').boundingBox()
+    const lit = page.waitForResponse((answer) => answer.url().endsWith("/art/lit/beacon.avif"))
+    await page.mouse.move(x + width / 2, y + height / 2)
+    assert.equal((await lit).status(), 200)
+    // Pointed at once more, it has what it needs
+    await page.mouse.move(2, 2)
+    await page.waitForTimeout(300)
+    await page.mouse.move(x + width / 2, y + height / 2)
+    await page.waitForTimeout(300)
+    assert.equal(asked.length, 1)
 })
 
 test("The conductor is alive at his door and in the footer, and rests as a picture with the animations off", async (t) => {

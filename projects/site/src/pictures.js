@@ -76,21 +76,30 @@ export const GUIDE_ART = {
     "self-hosting/keeping-it-running": "guides/gauge.avif",
 }
 
-/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see styles/lamp.css. An object is only in here once
- *  it is painted with its lamp on: A soft light laid over the resting picture drowns its lines and its shadows */
-const LAMPS = {}
-/** The light of a picture's object, with how it burns and its size on the picture in percent. It reaches past the object on every side */
+/** The objects that have a lamp, a flame or a screen, by their file's name, and how it comes on, see styles/lamp.css. Each is painted a second time
+ *  with its lamp on, and public/art/lit/ holds what that painting has over the resting one, cut like it. Nothing else is ever laid over a painted
+ *  object: A soft light drowns its lines and its shadows */
+const LAMPS = {
+    bot: "starts",
+    campfire: "flickers",
+    lighthouse: "swells",
+    rocket: "swells",
+    signal: "warns",
+    gauge: "starts",
+    beacon: "warns",
+    radio: "calls",
+    server: "starts",
+    keycap: "starts",
+    crystals: "swells",
+    sliders: "starts",
+    keycard: "starts",
+    door: "swells",
+}
+/** What lies over a picture while its object's lamp is on, and how it burns */
 export function lampOf(src) {
     const name = src.match(/([\w-]+)\.\w+$/)[1]
     if (!LAMPS[name]) return undefined
-    const [width, height] = sizeOf(src)
-    // A light is drawn for an object 624 pixels long in the middle of 960
-    const across = (Math.max(width, height) * 960) / 624
-    return {
-        src: `/art/lights/${name}.avif`,
-        burns: LAMPS[name],
-        style: `width:${((across / width) * 100).toFixed(2)}%;height:${((across / height) * 100).toFixed(2)}%`,
-    }
+    return { src: `/art/lit/${name}.avif`, burns: LAMPS[name] }
 }
 
 const folder = join(process.cwd(), "public")

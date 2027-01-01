@@ -1,12 +1,13 @@
 ---
 // Any painted picture. Its own pixels limit how large it can get, whatever the styles around it ask for. With `lit` the lamp of its object
-// shines too, if it has one: a small baked light in the same box, which only changes its opacity, see scripts/lamps.js
+// comes on too, if it has one: The same object painted with its lamp on lies over it and only changes its opacity, see scripts/lamps.js
 import { lampOf, limitOf, sizeOf } from "../pictures.js"
 
 const { src, alt = "", eager = false, lit = false, decoding = "async", class: className, ...rest } = Astro.props
 const [width, height] = sizeOf(src)
 const [mostWide, mostHigh] = limitOf(src)
 const lamp = lit ? lampOf(src) : undefined
+const [litWidth, litHeight] = lamp ? sizeOf(lamp.src) : []
 const limits = `max-width:min(100%,${mostWide}px);max-height:${mostHigh}px`
 const picture = {
     src,
@@ -30,9 +31,8 @@ const picture = {
                 data-burns={lamp.burns}
                 src={lamp.src}
                 alt=""
-                width="480"
-                height="480"
-                style={lamp.style}
+                width={litWidth}
+                height={litHeight}
                 loading="lazy"
                 decoding="async"
                 fetchpriority="low"

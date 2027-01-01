@@ -1,4 +1,4 @@
-/* An object with a lamp: Its light lies over it in the same box and only changes its opacity, so it costs next to nothing. components/Picture.astro
+/* An object with a lamp: Painted with its lamp on, it lies over itself to the pixel and only changes its opacity, so it costs next to nothing. components/Picture.astro
    places it. It is dark at rest, comes on by itself now and then, and stays on while it is pointed at, see scripts/lamps.js */
 .lamplit {
     position: relative;
@@ -14,14 +14,15 @@
 }
 .lamplit > .lamp {
     position: absolute;
-    top: 50%;
-    left: 50%;
+    inset: 0;
+    width: 100%;
     max-width: none;
+    height: 100%;
     max-height: none;
+    object-fit: contain;
     opacity: 0;
     filter: none;
     transform: none;
-    translate: -50% -50%;
     pointer-events: none;
 }
 /* Pointed at, it stays on */

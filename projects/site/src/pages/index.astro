@@ -9,7 +9,7 @@ import Picture from "../components/Picture.astro"
 import Stream from "../components/Stream.astro"
 import { BOX, communityUrl, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
 import Home from "../layouts/Home.astro"
-import { limitOf, OBJECTS, sizeOf } from "../pictures.js"
+import { lampOf, limitOf, OBJECTS, sizeOf } from "../pictures.js"
 import { fieldFor, float, lanes } from "../scripts/flux/things.js"
 import { homeGraph } from "../seo.js"
 
@@ -76,6 +76,7 @@ const things = BOX.map(({ k, size }, i) => {
                                     style={thing.style}
                                     data-key={thing.k}
                                     data-art={thing.art}
+                                    data-lit={lampOf(thing.art)?.src}
                                     data-wide={thing.pixels[0]}
                                     data-high={thing.pixels[1]}
                                     data-size={thing.size}

@@ -12,6 +12,8 @@ export function lightLamps() {
         light()
 
         const place = lamp.closest("a, button, .lamplit")
+        // A fire never goes out, so it only settles down again
+        const rest = lamp.dataset.burns === "flickers" ? 0.9 : 0
         let leaving
         place.addEventListener("pointerenter", () => {
             if (lamp.dataset.on === undefined) return
@@ -25,13 +27,16 @@ export function lightLamps() {
         })
         place.addEventListener("pointerleave", () => {
             if (lamp.dataset.held === undefined) return
-            leaving = lamp.animate([{ opacity: getComputedStyle(lamp).opacity }, { opacity: 0 }], {
+            leaving = lamp.animate([{ opacity: getComputedStyle(lamp).opacity }, { opacity: rest }], {
                 duration: 800,
                 easing: "ease-in-out",
             })
-            // From dark, it goes on in its own rhythm
+            // From there, it goes on in its own rhythm. One that went dark stays so for a while first
             leaving.finished.then(
-                () => delete lamp.dataset.held,
+                () => {
+                    lamp.style.animationDelay = rest ? "0s" : "4s"
+                    delete lamp.dataset.held
+                },
                 () => {},
             )
         })
