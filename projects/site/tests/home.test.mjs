@@ -443,7 +443,7 @@ test("Every lamp is in a page, and a light never comes without its object", () =
         used.add(src)
     }
     const drawn = readdirSync(join(dist, "art/lights")).map((name) => name.replace(".avif", ""))
-    assert.deepEqual([...used].sort(), drawn.sort())
+    assert.deepEqual(used, new Set(drawn))
 })
 test("Every feature page has its object, one working example, what to type, what to know and the way on", () => {
     const descriptions = new Set()

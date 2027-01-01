@@ -318,6 +318,8 @@ kbd {
 /* ---------- frame ---------- */
 .frame {
     flex: 1;
+    /* An object's light may reach past the screen's edge, and the page stays as wide as the screen */
+    overflow-x: clip;
     display: grid;
     grid-template-columns: calc(286px * var(--fs)) minmax(0, 1fr) calc(230px * var(--fs));
     gap: clamp(24px, 3.4vw, 64px);
@@ -1873,7 +1875,7 @@ html:not([data-bar-hidden]) .narrow {
     .prose-overview {
         min-width: 0;
     }
-    .prose-overview img {
+    .prose-overview > * {
         height: 104px;
         max-width: 110px;
     }
