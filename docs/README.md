@@ -99,8 +99,6 @@ NeonFlux runs on [NeonSpace](https://fluxer.gg/3mLzbf87), its home on Fluxer. Tr
 
 ## Repository activity
 
-![NeonFlux repository activity](https://repobeats.axiom.co/api/embed/e3edc5120bc08fcd5177b05fd83892c65b05a740.svg "Repobeats analytics image")
-
 <p align="center">
   <a href="https://github.com/NeonTechSpace/NeonFlux/stargazers">
     <picture>
