@@ -184,8 +184,8 @@ settings:
 catalogs:
   default:
     '@neontechspace/fluxerly':
-      specifier: 1017.1.0
-      version: 1017.1.0
+      specifier: 1017.2.0
+      version: 1017.2.0
     convex:
       specifier: 1.52.0
       version: 1.52.0
@@ -231,7 +231,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1017.1.0(effect@4.1.5)
+        version: 1017.2.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.52.0(react@19.3.1)
@@ -256,7 +256,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1017.1.0(effect@4.1.5)
+        version: 1017.2.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.52.0(react@19.3.1)
@@ -275,7 +275,7 @@ importers:
     dependencies:
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1017.1.0(effect@4.1.5)
+        version: 1017.2.0(effect@4.1.5)
       effect:
         specifier: 'catalog:'
         version: 4.1.5
@@ -307,7 +307,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1017.1.0(effect@4.1.5)
+        version: 1017.2.0(effect@4.1.5)
       '@tanstack/react-query':
         specifier: 5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.1)
@@ -1179,8 +1179,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
-  '@neontechspace/fluxerly@1017.1.0':
-    resolution: {integrity: sha512-wqmsrzXG7j7HCUxBoUYqlK2gURsOZh5QfuDeSPWHs9Ax4eODaGUFe1GBUB2DA1zE7orz6KQ+myoewFIcbpsEVw==}
+  '@neontechspace/fluxerly@1017.2.0':
+    resolution: {integrity: sha512-qnaREMF1xsV11XIOon7fJ+u65FGHP/iEMAguefv0v0e8qsoLUuoYUS2InIiGhWDBQoOc3cgankUYb4i71dH9og==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.13.0}
     hasBin: true
     peerDependencies:
@@ -4351,7 +4351,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@neontechspace/fluxerly@1017.1.0(effect@4.1.5)':
+  '@neontechspace/fluxerly@1017.2.0(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
       neverthrow: 8.2.0

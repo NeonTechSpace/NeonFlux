@@ -30,6 +30,8 @@ const program = readConfig(process.env).pipe(
                 // Streaming zstd runs on node:zlib's threadpool, so Effect's synchronous TestClock.adjust advances past
                 // gateway heartbeat timeouts before compressed ACKs return. Enable it here for the real runtime
                 gateway: { ...options.gateway, compress: "zstd-stream" as const },
+                // The log holds no message text and no names, and a crash file could keep an error's own words on disk
+                logging: { crashFile: false },
             })
         },
     }),
