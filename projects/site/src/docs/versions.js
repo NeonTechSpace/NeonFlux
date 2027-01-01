@@ -1,6 +1,7 @@
 // Every docs version the site serves, each with its own folder under content/docs/.
 // A Stable release joins with an entry such as { folder: "1000.0.0", channel: "stable" } and a copy of the docs in that folder
 export const versions = [
+    { folder: "1000.3.0", channel: "stable" },
     { folder: "1000.2.0", channel: "stable" },
     { folder: "1000.1.0", channel: "stable" },
     { folder: "1000.0.0", channel: "stable" },
