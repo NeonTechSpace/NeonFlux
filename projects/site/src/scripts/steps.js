@@ -33,7 +33,7 @@ const KEYS = { ArrowDown: 40, ArrowUp: -40, PageDown: 800, PageUp: -800, " ": 80
 const PAUSE = 180,
     HOLD = 420
 
-/** `stops` returns the two places, `box` opens and closes the box and knows whether it is open, and `active` says whether the page moves in steps at
+/** `stops` returns the two places, `box` opens and closes the box and knows whether it is open and whether anybody can see it open yet, and `active` says whether the page moves in steps at
  *  all right now. `move` brings the page further on its way, once per frame. It can run ahead of a drawing, which then shows the page where it is */
 export function startSteps({ stops, box, active }) {
     let target = null,
@@ -44,6 +44,8 @@ export function startSteps({ stops, box, active }) {
         sent = null,
         lastY = scrollY,
         direction = 1
+    // A scroll down only leads on from a box that is seen to open. A scroll up closes it at any time
+    const isOpen = (way) => (way > 0 ? box.opens() : box.isOpen())
     const wheel = { at: -1e9, size: 0, way: 0, taken: 0, until: 0 }
     const arrive = () => {
         clearTimeout(late)
@@ -107,7 +109,7 @@ export function startSteps({ stops, box, active }) {
         const running = way === wheel.way && gap < PAUSE && size <= wheel.size * 2.2 + 12
         Object.assign(wheel, { at: now, size, way })
         if (wheel.taken === way && (now < wheel.until || (running && !click))) return event.preventDefault()
-        const to = nextStep(target ?? scrollY, delta, box.isOpen(), stops())
+        const to = nextStep(target ?? scrollY, delta, isOpen(delta), stops())
         if (to === null && target === null) {
             wheel.taken = 0
             return
@@ -127,7 +129,7 @@ export function startSteps({ stops, box, active }) {
         }
         const way = event.key === " " && event.shiftKey ? -800 : KEYS[event.key]
         if (!way || event.target.closest?.("input, textarea, select, button, a, [role=tablist], .fmp")) return
-        const to = nextStep(target ?? scrollY, way, box.isOpen(), stops())
+        const to = nextStep(target ?? scrollY, way, isOpen(way), stops())
         if (to === null && target === null) return
         event.preventDefault()
         if (to !== null && to !== target && !event.repeat) go(to)
@@ -135,7 +137,7 @@ export function startSteps({ stops, box, active }) {
     // A swipe counts as one scroll too, however short it is. Its first move decides, since the browser cannot be stopped once it scrolls
     const swipe = { x: 0, y: 0, way: 0, taken: false, free: false }
     const lead = (way) => {
-        const to = nextStep(target ?? scrollY, way * innerHeight * 0.2, box.isOpen(), stops())
+        const to = nextStep(target ?? scrollY, way * innerHeight * 0.2, isOpen(way), stops())
         if (to !== null && to !== target) go(to)
         return to !== null || target !== null
     }

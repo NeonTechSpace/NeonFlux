@@ -101,10 +101,23 @@ addEventListener("resize", read)
 read()
 /** Whether the box is open or about to be. A scroll at the top of the page opens and closes it and moves nothing else */
 let unlocked = false
+// Since when it is wanted open. The same move of a hand does not lead on right away from a box whose lid has not moved this far yet, for these
+// milliseconds. A scroll never waits longer than that
+let since = 0
+const HOLDS = 700,
+    MOVES = 0.15
+const unlock = (open) => {
+    if (open && !unlocked) since = performance.now()
+    unlocked = open
+}
 const steps = startSteps({
     /** The box and the evening */
     stops: () => [layout.start, layout.evening],
-    box: { isOpen: () => unlocked, set: (open) => (unlocked = open) },
+    box: {
+        isOpen: () => unlocked,
+        opens: () => unlocked && (come >= MOVES || performance.now() - since > HOLDS),
+        set: unlock,
+    },
     active: () =>
         !isStill() &&
         !root.classList.contains("na") &&
@@ -112,7 +125,7 @@ const steps = startSteps({
 })
 const showAll = () => {
     if (isStill()) return
-    unlocked = true
+    unlock(true)
     if (scrollY > layout.start + 2) steps.go(layout.start)
 }
 for (const [i, link] of links.entries()) {
@@ -209,6 +222,9 @@ const arrived = [],
 let missing = Infinity,
     asked = 0
 const swing = createSway()
+// How long the conductor keeps the box in his mouth at most while what the opening needs is not there yet, in seconds
+const FILLS = 1.5
+let answered = false
 // How many units the place for a standing door is high. The still picture of it is made for the same
 const DOOR_HIGH = 5.1
 // One scroll opens the box all the way, in this many seconds, and the way back to the top closes it
@@ -278,8 +294,10 @@ let lit = 0
 function standDoor({ gl, made, size, dt, pointer, from }) {
     const place = doorway(),
         y = place.top - from
-    if (!made.pane || !crew || y > size.height || y + place.high < 0) return
+    if (!made.pane || !crew) return
+    // The drawing takes over from the picture long before anybody is there to see it change
     root.classList.add("doored")
+    if (y > size.height || y + place.high < 0) return
     const past = Math.max(-1, Math.min(1, (y + place.high / 2) / size.height - 0.5))
     drawDoor(gl, made.pane, {
         // It turns with the pointer, and as the page goes by
@@ -316,7 +334,9 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     // the door. A slow machine does not draw it out, and a single late frame does not make it jump
     usual += (passed - usual) * (passed > usual ? 0.06 : 0.4)
     const doorThere = Boolean(made.pane && shape && crew),
-        set = ready && warm >= WARM
+        // Everything for the opening is there too, or has been waited for long enough, so the box opens with the first scroll after it landed
+        filled = (opens && missing <= 0) || waited > FILLS,
+        set = ready && warm >= WARM && (filled || Boolean(wanted))
     let warming = false
     if (born < 0) born = come > 0 || locked ? BIRTH : 0
     // Whoever is past the stage already does not have to wait for it
@@ -327,13 +347,13 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         if (born === LEAVES) waited += passed
         breath += passed * (wanted ? 5.4 : 3.2)
         // The first program of the box draws while the door is still a line, if it is there that early
-        if (ready && !set) {
+        if (ready && warm < WARM) {
             patience -= passed
             warming = warm < 1 || Boolean(made.pull) || patience < 0
         }
     }
     // The things get onto the graphics chip one at a time, and never while the box comes in. Once somebody waits for them they hurry
-    for (let n = wanted ? 4 : born >= BIRTH ? 1 : 0; n > 0 && arrived.length; n--) {
+    for (let n = wanted ? 4 : born >= BIRTH || born === LEAVES ? 1 : 0; n > 0 && arrived.length; n--) {
         const [thing, picture] = arrived.shift()
         if (thing) thing.texture = pictureTexture(gl, picture)
         else figure = pictureTexture(gl, picture)
@@ -344,7 +364,12 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     const packed = missing <= 0 || performance.now() - asked > PATIENCE
     const whole = born >= BIRTH,
         birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.45) })
-    if (opens && whole && come !== wanted && (!wanted || packed)) {
+    // Nobody misses it open: It waits for whoever scrolled past before it could, and opens as they come back
+    const seen = onStage || come > 0.5
+    // A box that cannot open yet at least answers
+    if (wanted && whole && come === 0 && seen && !(opens && packed) && !answered) shake = 1
+    answered = Boolean(wanted)
+    if (opens && whole && come !== wanted && (!wanted || (packed && seen))) {
         // Whoever is already on the way down gets to see it open too
         const hurry = 1 + 1.4 * smooth(100, 700, gone)
         pace = mix(pace, wanted ? hurry / OPENS : -1 / CLOSES, 1 - Math.exp(-dt * 5))

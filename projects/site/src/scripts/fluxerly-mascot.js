@@ -755,8 +755,9 @@ const lay = (element, zIndex = "auto", origin) => {
 }
 const move = (element, [x, y, turn]) => (element.style.transform = `scale(${x}, ${y}) rotate(${turn}rad)`)
 
-// Brings the conductor to life over its painted picture, or gives null without WebGL2. ready resolves once it shows
-function createLiving(conductor, mascot, slot, onLost) {
+// Brings the conductor to life over its painted picture, or gives null without WebGL2. ready resolves once it shows. Only somebody who is already
+// there when it does sees its face come over the painted one
+function createLiving(conductor, mascot, slot, onLost, isSeen) {
     const face = createFace(slot, onLost)
     if (!face) return null
     const cap = lay(document.createElement("div"), 3, "49.7% 45%")
@@ -782,7 +783,7 @@ function createLiving(conductor, mascot, slot, onLost) {
         conductor.append(cap, lay(bow, 4, "49.23% 94.51%"))
         conductor.style.willChange = "transform"
         slot.append(face.canvas)
-        face.canvas.animate([{ opacity: 0 }, { opacity: 1 }], 600)
+        if (isSeen()) face.canvas.animate([{ opacity: 0 }, { opacity: 1 }], 600)
         cloth = { fan, fold, bow }
     }
 
@@ -836,18 +837,17 @@ function createTide() {
 
 /**
  * Lets the conductor inside `section` live: `[data-fx-conductor]` holds the picture `[data-fx-mascot]` and the box of its glass,
- * `[data-fx-face]`. It follows the Animations switch by itself, and `setPaused` holds it still for any other reason
+ * `[data-fx-face]`. It follows the Animations switch by itself, moves only while it is on screen, and carries on where it stopped
  */
 export function mountFluxerlyMascot(section) {
     const [conductor, mascot, slot] = ["conductor", "mascot", "face"].map((name) =>
         section.querySelector(`[data-fx-${name}]`),
     )
-    if (!conductor || !mascot || !slot) return { setPaused() {} }
+    if (!conductor || !mascot || !slot) return
     const colors = AREAS.map(({ rgb }) => rgb.split(" ").map(Number))
     const minding = [conductor, ...section.querySelectorAll(".fx-visit")]
     const page = document.documentElement
 
-    let paused = false
     let onScreen = false
     let living = null
     let failed = false
@@ -884,8 +884,7 @@ export function mountFluxerlyMascot(section) {
     // How bright the mouth is after a spark struck: it lights at once, holds and sinks back
     const charged = (age) => (1 - (1 - Math.min(1, age / 0.075)) ** 2) * (1 - smoothstep(0.97, 3.02, age))
 
-    const tick = (now) => {
-        frame = requestAnimationFrame(tick)
+    const draw = (now) => {
         const step = before ? Math.min(0.1, (now - before) / 1000) : 0
         before = now
         time += step
@@ -930,6 +929,10 @@ export function mountFluxerlyMascot(section) {
         const bob = -0.55 * (1 - Math.cos((TAU * time) / 6.5))
         conductor.style.transform = `translate(${-1.2 * view[0]}%, ${bob}%) rotate(${lean}deg) scale(${1 + 0.0035 * breath})`
     }
+    const tick = (now) => {
+        frame = requestAnimationFrame(tick)
+        draw(now)
+    }
 
     const rest = () => {
         living?.release()
@@ -943,15 +946,23 @@ export function mountFluxerlyMascot(section) {
     }
     // Makes, moves or rests it, whichever fits what is on screen now
     const follow = () => {
-        if (paused || page.hasAttribute("data-still")) rest()
-        else if (onScreen && !living && !failed) {
-            const made = (living = createLiving(conductor, mascot, slot, fail))
+        if (page.hasAttribute("data-still")) rest()
+        else if (!living && !failed) {
+            const made = (living = createLiving(conductor, mascot, slot, fail, () => onScreen))
             failed = !made
-            made?.ready.then(follow, (error) => {
-                if (living !== made) return
-                console.warn("The conductor stays a picture", error)
-                fail()
-            })
+            made?.ready.then(
+                () => {
+                    if (living !== made) return
+                    // Out of sight nothing moves, and its first picture is there before anybody is
+                    if (!frame) draw(performance.now())
+                    follow()
+                },
+                (error) => {
+                    if (living !== made) return
+                    console.warn("The conductor stays a picture", error)
+                    fail()
+                },
+            )
         }
         const moves = Boolean(onScreen && !document.hidden && living?.shown)
         if (moves === Boolean(frame)) return
@@ -993,11 +1004,4 @@ export function mountFluxerlyMascot(section) {
         if (placed) watch(event)
         drop(placed ? from : MOUTH)
     })
-
-    return {
-        setPaused(on) {
-            paused = on
-            follow()
-        },
-    }
 }

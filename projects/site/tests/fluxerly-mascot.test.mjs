@@ -69,6 +69,6 @@ test("Every picture the living conductor loads is there", () => {
     for (const file of files) assert.ok(existsSync(new URL(file, art)), file)
 })
 
-test("A page without the conductor's parts mounts nothing and can still be paused", () => {
-    mountFluxerlyMascot({ querySelector: () => null }).setPaused(true)
+test("A page without the conductor's parts mounts nothing", () => {
+    assert.doesNotThrow(() => mountFluxerlyMascot({ querySelector: () => null }))
 })

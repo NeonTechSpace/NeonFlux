@@ -394,6 +394,28 @@ test("The conductor is alive at his door and in the footer, and rests as a pictu
     assert.equal(await resting.locator("canvas").count(), 0)
 })
 
+test("The door and its conductor are ready before anybody scrolls to them, and stay so", async (t) => {
+    const page = await open(t, "/", DESKTOP, { still: false }),
+        face = page.locator("#fluxerly [data-fx-face] canvas")
+    // Half a screen before the section comes into sight
+    await page.evaluate(() => {
+        const top = document.getElementById("fluxerly").getBoundingClientRect().top + scrollY
+        scrollTo({ top: top - innerHeight * 1.5, behavior: "instant" })
+    })
+    await face.waitFor({ state: "attached" })
+    await page.waitForFunction(() => document.documentElement.classList.contains("doored"))
+    const first = await face.elementHandle()
+    for (const block of ["center", "end", "center"]) {
+        const place = block === "end" ? "main h1, h1" : "#fluxerly"
+        await page
+            .locator(place)
+            .first()
+            .evaluate((element, to) => element.scrollIntoView({ block: to, behavior: "instant" }), block)
+        await page.waitForTimeout(400)
+    }
+    assert.equal(await first.evaluate((canvas) => canvas.isConnected), true, "He was made again on the way back")
+})
+
 test("A swipe opens the box and the next one leads on to the evening, however short, and swipes back close it again", async (t) => {
     const context = await browser.newContext({
         viewport: PHONE,

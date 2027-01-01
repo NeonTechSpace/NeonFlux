@@ -1,16 +1,19 @@
-/** The conductors of Fluxerly.js on a page wake up when they come near, and rest while they are out of sight */
+/**
+ * The conductors of Fluxerly.js on a page wake up more than a screen before anybody gets to them, so nobody sees a picture turn into a living
+ * one. They stay awake from then on, and only move while they are on screen
+ */
 export function wakeConductor() {
     for (const place of document.querySelectorAll("[data-conductor]")) {
-        let face = null
-        new IntersectionObserver(
+        const near = new IntersectionObserver(
             ([entry]) => {
-                if (entry.isIntersecting)
-                    face ??= import("./fluxerly-mascot.js").then(({ mountFluxerlyMascot }) =>
-                        mountFluxerlyMascot(place),
-                    )
-                void face?.then((made) => made?.setPaused(!entry.isIntersecting)).catch(() => {})
+                if (!entry.isIntersecting) return
+                near.disconnect()
+                import("./fluxerly-mascot.js")
+                    .then(({ mountFluxerlyMascot }) => mountFluxerlyMascot(place))
+                    .catch((error) => console.warn("The conductor stays a picture", error))
             },
-            { rootMargin: "240px 0px" },
-        ).observe(place)
+            { rootMargin: "120% 0px" },
+        )
+        near.observe(place)
     }
 }
