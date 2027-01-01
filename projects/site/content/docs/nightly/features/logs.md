@@ -57,6 +57,8 @@ Each topic can have a channel of its own. On the dashboard, **A channel for each
 
 **Which events.** `!logs metadata event member joined off` never logs one event, and `!logs metadata event member joined #joins on` gives it a channel of its own, even while its topic is off. `!logs metadata inherit member joined` undoes both. On the dashboard, that is **Single events**. An event is named by its name in the logs, in any letter case, or by its code, such as `member-add`
 
+**Who hears of a new member.** `!logs metadata join-pings @Jo @Staff` notifies those members and roles in the post about each new member, right when they join and before they verify. `none` stops it. On the dashboard, that is **Notify when someone joins** under **New members**. It notifies at most once a minute, so a flood of joins stays quiet, and only while joins are logged
+
 **Webhooks.** Edits and deletions of webhook messages are logged with the webhook's name. `!logs metadata webhook-posts on`, or **New posts by webhooks too**, also logs what webhooks post
 
 ## What a post shows
@@ -64,7 +66,7 @@ Each topic can have a channel of its own. On the dashboard, **A channel for each
 - An edit shows the author, a link, and the text before and after. A deletion shows the author, the text and the attachments
 - A changed member, role, channel or server shows each value before and after
 - A change posts once, with who made it, when Fluxer's audit log says so right away and both go to the same channel
-- Mentions notify nobody, and times appear in each reader's own timezone
+- Mentions notify nobody, apart from [who hears of a new member](#choose-channels-and-events), and times appear in each reader's own timezone
 - Values whose names look like tokens, secrets or passwords are left out
 - Each topic has its own color, and the darkest shade marks something destructive
 
@@ -108,6 +110,7 @@ These need the server owner or an Administrator, and settings are changed in a s
 | `!logs metadata channels add\|remove <channel-IDs>`                | Changes the listed channels                                  |
 | `!logs metadata exclude add\|remove <channel-IDs>`                 | Changes the excluded channels                                |
 | `!logs metadata webhook-posts on\|off`                             | Also logs what webhooks post. Off by default                 |
+| `!logs metadata join-pings <@members and @roles>\|none`            | Chooses who a new member's post notifies                     |
 | `!logs events list [next]`                                         | Lists recent logged events                                   |
 | `!logs events show <record>`                                       | Shows one logged event                                       |
 | `!logs delivery show\|reconcile <record>`                          | Shows a log post's delivery, or checks an unconfirmed one    |

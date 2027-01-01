@@ -114,6 +114,26 @@ test("The webhook posts switch queues its own change", async () => {
         [{ type: "webhook-posts", expectedRevision: 3, enabled: true }],
     )
 })
+test("Who hears of a new member is its own change, and says so while joins are not logged", async () => {
+    const remote = snapshot()
+    remote.settings.joinPings = { userIds: ["789"], roleIds: ["55"] }
+    const { calls, ui } = setup(remote)
+    fireEvent.click(ui.getByRole("button", { name: /^Notify when someone joins/, hidden: true }))
+    const form = section(ui, "Notify when someone joins")
+    assert.equal(form.queryByText(/Joins are not logged yet/), null)
+    fireEvent.change(form.getByLabelText("Members"), { target: { value: "789\n<@790>" } })
+    await submit(form)
+    assert.deepEqual(
+        calls.map((call) => call.operation),
+        [{ type: "join-pings", expectedRevision: 3, userIds: ["789", "790"], roleIds: ["55"] }],
+    )
+    cleanup()
+    const quiet = snapshot()
+    quiet.settings.enabled = false
+    const off = setup(quiet)
+    fireEvent.click(off.ui.getByRole("button", { name: /^Notify when someone joins/, hidden: true }))
+    assert.ok(section(off.ui, "Notify when someone joins").getByText(/Joins are not logged yet/))
+})
 test("One event gets a channel of its own with the shared configuration CAS and an optional admin", async () => {
     const { ui, calls } = setup()
     const form = newEvent(ui, "Member joined")

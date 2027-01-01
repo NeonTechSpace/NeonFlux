@@ -17,6 +17,7 @@ import { useSaveMessage } from "./saved-message"
 import { SearchPicker } from "./search-picker"
 import { FormInputError, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
+import { Check } from "./protect-parts"
 import { mapMessage } from "./welcome-parts"
 
 type Props = ConfigSectionProps<"greetings">
@@ -50,6 +51,8 @@ const placeholders = (route: GreetingsRoute, serverName: string, serverId: strin
     { token: "server.id", label: "Server ID", sample: serverId },
     ...(route === "dm" ? [] : [{ token: "channel.id", label: "Channel ID", sample: channelId || "Channel ID" }]),
 ]
+/** Whether a text mentions a member or a role by itself, beside the new member NeonFlux fills in */
+const mentionsSomeone = (message: PublishingContent | undefined) => /<@[!&]?\d+>/.test(message?.content ?? "")
 const moments = [
     { value: "join", label: "On joining" },
     { value: "verified", label: "After verification" },
@@ -179,20 +182,27 @@ function useGreetingSave(props: Props) {
             ...place,
             ...timing,
         })
+        const notifies: Array<() => Operation> =
+            route !== "dm" && values.mentions !== base.mentions
+                ? [() => ({ type: "mentions", route, enabled: Boolean(values.mentions) })]
+                : []
         // Off comes first and on comes last, so nothing is sent while the text and the channel change
         const off = current.enabled && !enabled && (() => ({ type: "module" as const, route, enabled: false })),
             on = enabled && !current.enabled && (() => ({ type: "module" as const, route, enabled: true }))
         if (rewritten && enabled && !message.embed)
-            return run([() => ({ type: "set", route, text: message.content, ...place, ...timing })], expectedRevision)
+            return run(
+                [...notifies, () => ({ type: "set", route, text: message.content, ...place, ...timing })],
+                expectedRevision,
+            )
         if (rewritten) {
             if (off) {
                 const stopped = await run([off], expectedRevision)
                 if (!("saved" in stopped) || !stopped.saved) return stopped
             }
             const saved = await saveText(route, message)
-            return run([() => configure(saved), ...(on ? [on] : [])], off ? undefined : expectedRevision)
+            return run([...notifies, () => configure(saved), ...(on ? [on] : [])], off ? undefined : expectedRevision)
         }
-        const steps: Array<() => Operation> = off ? [off] : []
+        const steps: Array<() => Operation> = [...(off ? [off] : []), ...notifies]
         if (moved)
             steps.push(() =>
                 configure(
@@ -352,6 +362,14 @@ function GreetingFields({
                             {savedOf(base.template)!.name} stays as it is, this greeting gets its own text
                         </p>
                     )}
+                    {route !== "dm" && (Boolean(values.mentions) || mentionsSomeone(message)) && (
+                        <Check
+                            label="Notify everyone the text mentions"
+                            checked={Boolean(values.mentions)}
+                            disabled={disabled}
+                            onChange={(checked) => edit("mentions", checked)}
+                        />
+                    )}
                     {route !== "goodbye" && (
                         <Choices
                             label="When"
@@ -428,6 +446,7 @@ function Greeting({
         template: own || !saved ? "" : keyOf(saved),
         channelId: current.channelId ?? "",
         timing: current.timing,
+        mentions: Boolean(current.mentions),
     }
     return (
         <SettingsForm
@@ -442,6 +461,7 @@ function Greeting({
                 template: "Saved message",
                 channelId: "Channel",
                 timing: "When",
+                mentions: "Notify everyone the text mentions",
             }}
             fieldWords={{ timing: wordsOf(moments), template: { "": "A text of its own" } }}
             instantField={current.templateName ? "enabled" : undefined}

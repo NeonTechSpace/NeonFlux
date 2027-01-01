@@ -2,6 +2,7 @@ import {
     MetadataConfigurationOperation,
     auditActionCategory,
     metadataGroupCategories,
+    metadataJoinMentions,
     metadataTypes,
     sameMetadataLogBinding,
     type MetadataLogsBinding,
@@ -190,6 +191,7 @@ export function publicMetadataSettings(row: Doc<"metadataLogSettings"> | null): 
         // A new server starts with every channel, and an older row without the choice keeps its list
         allChannels: row ? (row.allChannels ?? false) : true,
         webhookPosts: row?.webhookPosts ?? false,
+        ...(row?.joinPings ? { joinPings: row.joinPings } : {}),
         messageChannelIds: row?.messageChannelIds ?? [],
         excludedChannelIds: row?.excludedChannelIds ?? [],
         retained: row?.retained ?? 0,
@@ -830,10 +832,23 @@ export async function metadataCoreReceipt(
     else await ctx.db.insert("metadataLogCoreFences", values)
     return true
 }
-export const metadataCanonicalPayload = (row: Doc<"metadataLogRecords">) => ({
-    content: "" as const,
-    embed: row.presentation.embed,
-})
+/** How long a post about a new member notifies nobody after the last one that did, so a flood of joins is one notification a minute */
+export const METADATA_JOIN_PING_WAIT = 60000
+/** The mentions above a post with these records, and the time from which the next post may notify again */
+export async function metadataPostContent(
+    ctx: MutationCtx,
+    settings: Doc<"metadataLogSettings">,
+    rows: readonly Doc<"metadataLogRecords">[],
+    now: number,
+) {
+    if (!rows.some((row) => row.event.type === "member-add") || (settings.joinPingAt ?? 0) > now) return ""
+    const content = metadataJoinMentions(settings.joinPings)
+    if (content) {
+        settings.joinPingAt = now + METADATA_JOIN_PING_WAIT
+        await ctx.db.patch(settings._id, { joinPingAt: settings.joinPingAt })
+    }
+    return content
+}
 
 /** The same finite settings operations serve chat and session-bound dashboard jobs */
 export const metadataConfigurationOperation = (value: unknown): MetadataConfigurationOperation =>
@@ -841,6 +856,7 @@ export const metadataConfigurationOperation = (value: unknown): MetadataConfigur
 
 export function metadataConfigurationCritical(op: MetadataConfigurationOperation) {
     if (op.type === "routes-batch") return op.enabled !== true && op.routes.every((route) => !route.enabled)
+    if (op.type === "join-pings") return !op.userIds.length && !op.roleIds.length
     return (
         op.type === "clear" ||
         op.type === "event-clear" ||
@@ -942,7 +958,7 @@ async function applyMetadata(
         configRevision = integer(state.configRevision + 1, 1, Number.MAX_SAFE_INTEGER)
     const changedFields: string[] = []
     let woke = false
-    if (op.type === "module" || op.type === "channels" || op.type === "webhook-posts") {
+    if (op.type === "module" || op.type === "channels" || op.type === "webhook-posts" || op.type === "join-pings") {
         if (state.revision !== op.expectedRevision) fail(409, "Metadata module revision changed")
         const revision = metadataNumber(state.revision + 1)
         if (op.type === "module") {
@@ -964,6 +980,16 @@ async function applyMetadata(
                 eventRoutes: normalizedEventRoutes,
             })
             changedFields.push("webhookPosts")
+        } else if (op.type === "join-pings") {
+            await ctx.db.patch(state._id, {
+                joinPings:
+                    op.userIds.length || op.roleIds.length ? { userIds: op.userIds, roleIds: op.roleIds } : undefined,
+                revision,
+                configRevision,
+                routes: normalizedRoutes,
+                eventRoutes: normalizedEventRoutes,
+            })
+            changedFields.push("joinPings")
         } else {
             await ctx.db.patch(state._id, {
                 allChannels: op.allChannels ?? false,
@@ -1151,7 +1177,7 @@ export async function replaceMetadataConfiguration(
     serverId: string,
     next: Pick<
         Doc<"metadataLogSettings">,
-        "enabled" | "allChannels" | "webhookPosts" | "messageChannelIds" | "excludedChannelIds"
+        "enabled" | "allChannels" | "webhookPosts" | "joinPings" | "messageChannelIds" | "excludedChannelIds"
     > & {
         routes: Omit<Doc<"metadataLogSettings">["routes"][number], "revision">[]
         eventRoutes: Omit<Doc<"metadataLogSettings">["eventRoutes"][number], "revision">[]
@@ -1182,12 +1208,14 @@ export async function replaceMetadataConfiguration(
         canonicalJson([
             state.allChannels ?? false,
             state.webhookPosts ?? false,
+            state.joinPings ?? null,
             state.messageChannelIds,
             state.excludedChannelIds,
         ]) !==
         canonicalJson([
             next.allChannels ?? false,
             next.webhookPosts ?? false,
+            next.joinPings ?? null,
             next.messageChannelIds,
             next.excludedChannelIds,
         ])
@@ -1202,6 +1230,7 @@ export async function replaceMetadataConfiguration(
         allChannels: next.allChannels,
         // An archive from before the webhook posts switch leaves it off
         webhookPosts: next.webhookPosts,
+        joinPings: next.joinPings,
         messageChannelIds: next.messageChannelIds,
         excludedChannelIds: next.excludedChannelIds,
     })

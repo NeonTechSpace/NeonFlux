@@ -169,10 +169,27 @@ async function settingsPage(
         }
     }
     if (family === "logs") {
-        const { enabled, routes, eventRoutes, allChannels, webhookPosts, messageChannelIds, excludedChannelIds } =
-            publicMetadataSettings(await readMetadataSettings(ctx, serverId))
+        const {
+            enabled,
+            routes,
+            eventRoutes,
+            allChannels,
+            webhookPosts,
+            joinPings,
+            messageChannelIds,
+            excludedChannelIds,
+        } = publicMetadataSettings(await readMetadataSettings(ctx, serverId))
         return {
-            data: { enabled, routes, eventRoutes, allChannels, webhookPosts, messageChannelIds, excludedChannelIds },
+            data: {
+                enabled,
+                routes,
+                eventRoutes,
+                allChannels,
+                webhookPosts,
+                ...(joinPings ? { joinPings } : {}),
+                messageChannelIds,
+                excludedChannelIds,
+            },
         }
     }
     const { data, nextCursors } = await configurationData(

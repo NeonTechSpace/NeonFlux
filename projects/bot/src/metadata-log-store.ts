@@ -3,6 +3,7 @@ import {
     MetadataLogsQueryResult,
     MetadataLogsManageResult,
     MetadataLogsWorkResult,
+    metadataJoinMentions,
     sameMetadataLogBinding,
     type MetadataLogsEvent,
     type MetadataLogsBinding,
@@ -103,6 +104,11 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                     return v.settings.revision === op.expectedRevision + 1 && v.settings.enabled === op.enabled
                 if (op.type === "webhook-posts")
                     return v.settings.revision === op.expectedRevision + 1 && v.settings.webhookPosts === op.enabled
+                if (op.type === "join-pings")
+                    return (
+                        v.settings.revision === op.expectedRevision + 1 &&
+                        metadataJoinMentions(v.settings.joinPings) === metadataJoinMentions(op)
+                    )
                 if (op.type === "channels")
                     return (
                         v.settings.revision === op.expectedRevision + 1 &&

@@ -47,6 +47,9 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
                 } else if (op.type === "module") {
                     settings.routes[op.route].enabled = op.enabled
                     settings.routes[op.route].revision++
+                } else if (op.type === "mentions") {
+                    const { mentions: _mentions, ...route } = settings.routes[op.route]
+                    settings.routes[op.route] = { ...route, ...(op.enabled ? { mentions: true as const } : {}) }
                 } else if (op.type === "clear")
                     settings.routes[op.route] = {
                         revision: settings.routes[op.route].revision + 1,
@@ -173,6 +176,7 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
                     dispatchExpiresAt: (yield* Clock.currentTimeMillis) + 180000,
                     nativeDeadlineMs: 5000,
                     ...(route.channelId ? { channelId: route.channelId } : {}),
+                    ...(route.mentions ? { mentions: route.mentions } : {}),
                 }
                 grants.set(input.deliveryId, grant)
                 candidates.delete(input.deliveryId)

@@ -562,6 +562,27 @@ test("One-time claims and combined pacing let the first greetings go at once and
     f.advance(6000)
     assert.equal((await read(await f.dispatch(rush[sent - 2]!.grant, rush[sent - 2]!.member))).claimed, true)
 })
+test("A greeting tells the bot to notify whoever its text mentions only while that is on, and keeps the greetings that wait", async (test) => {
+    const f = fixture(test)
+    await f.template({ content: "Welcome {user.mention}\n<@10>" })
+    await f.configure()
+    const routeOf = async () => (await read(await f.query({ type: "settings" }))).settings.routes.welcome,
+        before = await routeOf()
+    await read(await f.join())
+    await read(await f.manage({ type: "mentions", route: "welcome", enabled: true }))
+    assert.deepEqual(await routeOf(), { ...before, mentions: true })
+    assert.equal((await reserved(f)).mentions, true)
+    // Another text keeps the choice, and a DM has nobody else to notify
+    await read(await f.manage({ type: "set", route: "welcome", text: "Hi {user.mention} <@10>", channelId: "30" }))
+    assert.equal((await routeOf()).mentions, true)
+    await status(await f.manage({ type: "mentions", route: "dm", enabled: true }), 400)
+    await read(await f.manage({ type: "mentions", route: "welcome", enabled: false }))
+    assert.equal((await routeOf()).mentions, undefined)
+    const later = f.member({ userId: "21" })
+    f.advance(10000)
+    await read(await f.join(later))
+    assert.equal((await reserved(f, later)).mentions, undefined)
+})
 test("Claim capability and exact binding reject cross-user revision and destination outcomes", async (test) => {
     const f = fixture(test)
     await f.template()

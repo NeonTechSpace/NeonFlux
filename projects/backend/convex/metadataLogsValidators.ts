@@ -150,7 +150,7 @@ export const metadataGrantValidator = v.object({
     botId: v.string(),
     dispatchExpiresAt: v.number(),
     nativeDeadlineMs: v.literal(5000),
-    content: v.literal(""),
+    content: v.string(),
     embed: metadataEmbedValidator,
     batchId: v.optional(v.string()),
     embedIndex: v.optional(v.number()),

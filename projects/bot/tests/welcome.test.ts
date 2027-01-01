@@ -453,6 +453,37 @@ test("a DM greeting Fluxer refuses was not sent, whether at opening the conversa
     }
 })
 
+test("a greeting notifies the greeted member alone until staff let its text notify whoever it mentions, and never everyone", async () => {
+    for (const mentions of [false, true]) {
+        const f = createFixtures(),
+            remote = greetingsBoundary()
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                        p = greetingsNative(bot)
+                    const joinedAt = (yield* bot.client.members.fetch({ guildId: f.ids.guild, userId: p.targetId }))
+                        .joinedAt
+                    const item = candidate(remote, bot, p, joinedAt),
+                        role = f.nextId()
+                    remote.settings.routes.welcome.content = {
+                        content: `Welcome <@${p.targetId}> @everyone\n<@${f.ids.user}> <@&${role}>`,
+                    }
+                    if (mentions) remote.settings.routes.welcome.mentions = true
+                    yield* bot.ready()
+                    yield* processGreetingsCandidate(remote.store, f.ids.guild, bot.client, item)
+                    const body = p.sent.requests().at(-1)!.body as {
+                        allowed_mentions: { parse: string[]; users: string[]; roles: string[] }
+                    }
+                    assert.deepEqual(body.allowed_mentions.users, mentions ? [p.targetId, f.ids.user] : [p.targetId])
+                    assert.deepEqual(body.allowed_mentions.roles ?? [], mentions ? [role] : [])
+                    assert.deepEqual(body.allowed_mentions.parse ?? [], [])
+                }),
+            ),
+        )
+    }
+})
+
 test("identity-verified message ID survives canonical mismatch with actual wire metadata omissions", async () => {
     const f = createFixtures(),
         remote = greetingsBoundary()

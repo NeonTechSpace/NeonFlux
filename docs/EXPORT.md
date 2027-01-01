@@ -52,7 +52,7 @@ An export from the dashboard is always one file. A chat export larger than about
 | `general` | `prefix`, `replyStyle` (`embed` or `text`) and the bot's `nickname`, or `null` when it has none |
 | `analytics` | `enabled`, whether NeonFlux counts server activity |
 | `roles` | `settings` for reaction roles, rules verification and autorole, and `panels` with their role mappings |
-| `logs` | Channel log `enabled`, category `routes`, per-event `eventRoutes`, `allChannels`, `webhookPosts`, `messageChannelIds` and `excludedChannelIds` |
+| `logs` | Channel log `enabled`, category `routes`, per-event `eventRoutes`, `allChannels`, `webhookPosts`, `joinPings`, `messageChannelIds` and `excludedChannelIds` |
 | `responses` | `settings` and the custom command and autoresponder `definitions` |
 | `moderation` | `settings`, with `reportChannelId` and `reportHourlyLimit` for member reports once they were set, the `privateDataRoleId`, automod `rules` and the security `watchlist` with its reasons |
 | `publishing` | `settings` and saved `drafts` and templates with their message content |

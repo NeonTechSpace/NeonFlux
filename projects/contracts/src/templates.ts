@@ -246,10 +246,12 @@ export function sanitizeTemplateConfig(item: BackupConfigObject): {
                 return route.channelId !== undefined ? { ...route, ownerId: TEMPLATE_OWNER_PLACEHOLDER } : route
             })
             if (routeOwners) stripped.push("metadata.routeOwners")
+            const { joinPings, ...value } = item.value
+            if (joinPings) stripped.push("metadata.joinPings")
             return {
                 item: {
                     ...item,
-                    value: { ...item.value, routes, eventRoutes },
+                    value: { ...value, routes, eventRoutes },
                 },
                 stripped,
             }

@@ -9,6 +9,7 @@ const greetingsRouteSettings = v.object({
     templateName: v.optional(v.string()),
     templateRevision: v.optional(v.number()),
     content: v.optional(publishingContent),
+    mentions: v.optional(v.literal(true)),
 })
 export const greetingsSettings = v.object({
     routes: v.object({ welcome: greetingsRouteSettings, dm: greetingsRouteSettings, goodbye: greetingsRouteSettings }),
@@ -46,6 +47,7 @@ export const greetingsGrant = v.object({
     channelId: v.optional(v.string()),
     content: publishingContent,
     canonicalContent: publishingContent,
+    mentions: v.optional(v.literal(true)),
     dispatchExpiresAt: v.number(),
     nativeDeadlineMs: v.literal(5000),
 })

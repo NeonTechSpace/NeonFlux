@@ -716,6 +716,10 @@ export async function applyGreetingConfiguration(
                 fail(409, "That greeting is not configured yet. Configure its template and channel first", "REFUSED")
             config.routes[destination] = { ...current, enabled, revision }
             if (enabled) activatedAt[destination] = now
+        } else if (op.type === "mentions") {
+            // Greetings that wait keep their text, so they stay, and whom they notify is read as they go out
+            const { mentions: _mentions, ...route } = current
+            config.routes[destination] = { ...route, ...(op.enabled ? { mentions: true as const } : {}) }
         } else if (op.type === "set") {
             const template = await saveGreetingText(ctx, serverId, destination, config.routes, op.text, now)
             config.routes[destination] = {
@@ -726,6 +730,7 @@ export async function applyGreetingConfiguration(
                 templateRevision: template.revision,
                 content: greetingTemplate(template.content, destination),
                 ...(op.channelId !== undefined ? { channelId: op.channelId } : {}),
+                ...(current.mentions ? { mentions: true as const } : {}),
             }
             activatedAt[destination] = now
         } else {
@@ -754,10 +759,12 @@ export async function applyGreetingConfiguration(
                 templateRevision: template.revision,
                 content: kept ? kept.content : greetingTemplate(template.content, destination),
                 ...(op.channelId !== undefined ? { channelId: op.channelId } : {}),
+                ...(current.mentions ? { mentions: true as const } : {}),
             }
             activatedAt[destination] = now
         }
-        await ctx.scheduler.runAfter(0, internal.greetings.invalidate, { serverId, route: destination })
+        if (op.type !== "mentions")
+            await ctx.scheduler.runAfter(0, internal.greetings.invalidate, { serverId, route: destination })
     }
     await ctx.db.patch(state._id, { config, activatedAt })
     return { duplicate: false, settings: config }

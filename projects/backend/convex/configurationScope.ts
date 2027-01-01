@@ -50,7 +50,8 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
             return ["*"]
         }
         case "metadata": {
-            if (type === "module" || type === "webhook-posts" || type === "channels") return ["settings"]
+            if (type === "module" || type === "webhook-posts" || type === "join-pings" || type === "channels")
+                return ["settings"]
             if (type === "route" || type === "clear") {
                 const category = lower(op.category)
                 return category ? [`route:${category}`] : ["settings"]

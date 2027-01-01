@@ -798,6 +798,55 @@ test("Webhook messages follow member message rules, and what webhooks post waits
     // A webhook record without its webhook is refused
     await status(await f.admit(webhook("webhook-message-update", "926", "36", { details: { text: "x" } })), 400)
 })
+test("The post about a new member mentions whoever the server chose, at most once a minute, and no other post does", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const pings = async (userIds: string[], roleIds: string[]) =>
+        f.manage({ type: "join-pings", expectedRevision: (await f.settings()).revision, userIds, roleIds })
+    const join = (userId: string) =>
+        f.event({
+            type: "member-add",
+            changedFields: [],
+            resourceIds: [userId],
+            source: { kind: "member-add", userId, joinedAt: new Date(f.now()).toISOString() },
+        })
+    await status(await pings(["10", "10"], []), 400)
+    await status(
+        await pings(
+            [],
+            Array.from({ length: 11 }, (_, index) => String(100 + index)),
+        ),
+        400,
+    )
+    await f.read(await pings(["10"], ["40"]))
+    assert.deepEqual((await f.settings()).joinPings, { userIds: ["10"], roleIds: ["40"] })
+    const mentions = "<@10> <@&40>"
+    assert.equal((await f.reserve(await f.admitted())).content, "")
+    const first = await f.admitted(join("20"))
+    assert.equal((await f.reserve(first)).content, mentions)
+    assert.equal((await f.show(first.recordNo)).delivery?.grant?.content, mentions)
+    // A second member within the minute is logged without another notification
+    assert.equal((await f.reserve(await f.admitted(join("21")))).content, "")
+    f.advance(60000)
+    const batch = [await f.admitted(), await f.admitted(join("22"))]
+    const reserved = await f.read(
+        await f.work({
+            type: "reserve-batch",
+            channelId: "30",
+            bindings: batch.map((record) => binding(record.delivery!)),
+            context: f.context("10", "30"),
+        }),
+    )
+    assert.deepEqual(
+        reserved.grants.map((grant: MetadataLogsGrant) => grant.content),
+        [mentions, mentions],
+        "One message holds the batch, so each of its records carries the message's text",
+    )
+    await f.read(await pings([], []))
+    assert.equal((await f.settings()).joinPings, undefined)
+    f.advance(60000)
+    assert.equal((await f.reserve(await f.admitted(join("23")))).content, "")
+})
 test("Message rules treat a thread as its parent channel for listed and excluded channels", async (t) => {
     const f = await fixture(t)
     await f.open()

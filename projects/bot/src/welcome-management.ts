@@ -75,6 +75,7 @@ function routeCard(
                           value.timing === "verified" ? "After the member verifies" : "When the member joins",
                       ] as const,
                   ]),
+            ...(value.mentions ? [["Mentions in the text", "Notify members and roles"] as const] : []),
             ["Shared limit", `${settings.claimsPerMinute} greetings a minute`],
             ["History kept", `${settings.retentionDays} days`],
         ],
@@ -263,6 +264,8 @@ export function handleGreetingsCommand(
             }
         } else if (command.type === "module")
             operation = { type: "module", route: command.route, enabled: command.enabled }
+        else if (command.type === "mentions")
+            operation = { type: "mentions", route: command.route, enabled: command.enabled }
         else if (command.type === "clear") operation = { type: "clear", route: command.route }
         else
             operation = {
@@ -307,11 +310,13 @@ export function handleGreetingsCommand(
                   : reply(
                         command.type === "module"
                             ? `${name} is ${onOff(route.enabled).toLowerCase()}${waits && `. ${waits}`}`
-                            : command.type === "clear"
-                              ? `${name} is cleared and off`
-                              : command.claimsPerMinute !== undefined
-                                ? `Greetings now send at most ${settings.claimsPerMinute} a minute`
-                                : `Greeting history is now kept ${settings.retentionDays} days`,
+                            : command.type === "mentions"
+                              ? `${name} now notifies ${route.mentions ? "the new member and everyone its text mentions" : "only the member it greets"}`
+                              : command.type === "clear"
+                                ? `${name} is cleared and off`
+                                : command.claimsPerMinute !== undefined
+                                  ? `Greetings now send at most ${settings.claimsPerMinute} a minute`
+                                  : `Greeting history is now kept ${settings.retentionDays} days`,
                     )
         if (worker) yield* worker.notify()
     }).pipe(

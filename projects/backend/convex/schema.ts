@@ -980,6 +980,9 @@ export default defineSchema({
         allChannels: v.optional(v.boolean()),
         // What webhooks post is logged too. Off until a server turns it on, and a row without it is off
         webhookPosts: v.optional(v.boolean()),
+        // Who the post about a new member notifies, and when a post may notify them again
+        joinPings: v.optional(v.object({ userIds: v.array(v.string()), roleIds: v.array(v.string()) })),
+        joinPingAt: v.optional(v.number()),
         messageChannelIds: v.array(v.string()),
         excludedChannelIds: v.array(v.string()),
         retained: v.number(),

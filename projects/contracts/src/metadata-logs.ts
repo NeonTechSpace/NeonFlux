@@ -162,6 +162,7 @@ export const metadataChangedFields = {
         "messageChannelIds",
         "excludedChannelIds",
         "webhookPosts",
+        "joinPings",
         "configuration",
     ],
     operations: [],
@@ -668,6 +669,15 @@ export const MetadataLogsEventRoute = Schema.Struct({
             (v.channelId === undefined) === (v.ownerId === undefined) && (!v.enabled || (!!v.channelId && !!v.ownerId)),
     ),
 )
+/** The most members, and the most roles, that the post about a new member notifies */
+export const METADATA_JOIN_PINGS = 10
+const joinPingIds = List(Id, METADATA_JOIN_PINGS).check(Schema.makeFilter((v) => new Set(v).size === v.length))
+/** Who the post about a new member notifies */
+export const MetadataLogsJoinPings = Schema.Struct({ userIds: joinPingIds, roleIds: joinPingIds })
+/** The text above a log post: The mentions it notifies, or nothing */
+const MetadataLogsContent = Schema.String.check(Schema.isPattern(/^(?:<@&?\d{1,20}>(?: <@&?\d{1,20}>)*)?$/))
+export const metadataJoinMentions = (pings: typeof MetadataLogsJoinPings.Type | undefined) =>
+    [...(pings?.userIds ?? []).map((id) => `<@${id}>`), ...(pings?.roleIds ?? []).map((id) => `<@&${id}>`)].join(" ")
 /** The most channels a server lists for message events, and the most it excludes */
 export const METADATA_CHANNEL_LIMIT = 500
 export const MetadataLogsSettings = Schema.Struct({
@@ -680,6 +690,8 @@ export const MetadataLogsSettings = Schema.Struct({
     allChannels: Schema.Boolean,
     /** What webhooks post is logged too, as webhook-message-create records. Off by default */
     webhookPosts: Schema.Boolean,
+    /** Who the post about a new member notifies. Absent while nobody is */
+    joinPings: Schema.optionalKey(MetadataLogsJoinPings),
     messageChannelIds: array(Id, METADATA_CHANNEL_LIMIT),
     excludedChannelIds: array(Id, METADATA_CHANNEL_LIMIT),
     retained: Int(0, 10000),
@@ -733,7 +745,7 @@ export const MetadataLogsGrant = Schema.Struct({
     botId: Id,
     dispatchExpiresAt: Int(),
     nativeDeadlineMs: Schema.Literal(5000),
-    content: Schema.Literal(""),
+    content: MetadataLogsContent,
     embed: MetadataLogsEmbed,
     batchId: Schema.optionalKey(BatchId),
     embedIndex: Schema.optionalKey(Int(0, METADATA_MAX_BATCH_EMBEDS - 1)),
@@ -786,9 +798,7 @@ export const MetadataLogsRecord = Schema.Struct({
                         v.delivery.routeEventType === v.event.type ||
                         (v.event.type === "audit-entry" &&
                             v.delivery.routeEventType === `audit-entry:${v.event.auditAction}`)) &&
-                    (!v.delivery.grant ||
-                        (v.delivery.grant.content === "" &&
-                            equalMetadataEmbed(v.delivery.grant.embed, v.presentation.embed))))),
+                    (!v.delivery.grant || equalMetadataEmbed(v.delivery.grant.embed, v.presentation.embed)))),
     ),
 )
 const definitions = Schema.Struct({
@@ -939,6 +949,12 @@ const webhookPostsOperation = Schema.Struct({
     expectedRevision: Int(),
     enabled: Schema.Boolean,
 })
+/** Replaces who the post about a new member notifies. Two empty lists notify nobody */
+const joinPingsOperation = Schema.Struct({
+    type: Schema.Literal("join-pings"),
+    expectedRevision: Int(),
+    ...MetadataLogsJoinPings.fields,
+})
 const routeOperation = Schema.Struct({
     type: Schema.Literal("route"),
     category: MetadataLogsCategory,
@@ -989,6 +1005,7 @@ export const MetadataConfigurationOperation = Schema.Union([
     moduleOperation,
     channelsOperation,
     webhookPostsOperation,
+    joinPingsOperation,
     routeOperation,
     clearOperation,
     eventRouteOperation,
@@ -999,6 +1016,7 @@ export const MetadataLogsConfigurationOperation = Schema.Union([
     moduleOperation,
     channelsOperation,
     webhookPostsOperation,
+    joinPingsOperation,
     Schema.Struct({ ...routeOperation.fields, ownerId: Id, recipientOwner: MetadataLogsContext }),
     clearOperation,
     Schema.Struct({ ...eventRouteOperation.fields, recipientOwner: Schema.optionalKey(MetadataLogsContext) }).check(

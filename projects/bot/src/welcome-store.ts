@@ -102,6 +102,7 @@ export function createGreetingsStore(config: BackendConfig): GreetingsStore {
                         r.content?.content === op.text &&
                         r.content.embed === undefined
                     )
+                if (op.type === "mentions") return (r.mentions === true) === op.enabled
                 return op.type === "module"
                     ? r.enabled === op.enabled
                     : r.templateName === op.templateName &&

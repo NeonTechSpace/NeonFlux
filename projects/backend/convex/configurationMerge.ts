@@ -123,7 +123,7 @@ export async function isDirectCommitEligible(
         case "profile":
             return type === "settings" || type === "access-set"
         case "greetings":
-            return (type === "module" && op.enabled === false) || type === "clear"
+            return (type === "module" && op.enabled === false) || type === "clear" || type === "mentions"
         case "events":
             return type === "settings" || type === "threads" || type === "mentions" || type === "cancel"
         case "schedules":
@@ -146,6 +146,7 @@ export function isDirectCommitMetadataEligible(operation: MetadataConfigurationO
     return (
         operation.type === "module" ||
         operation.type === "webhook-posts" ||
+        operation.type === "join-pings" ||
         operation.type === "channels" ||
         operation.type === "clear" ||
         operation.type === "event-clear" ||
@@ -467,6 +468,20 @@ export async function evaluateMetadataMerge(
         const conflicts = comparePatchKeys(
             ["enabled"],
             { enabled: settings.enabled },
+            expectedBase,
+            fieldMeta,
+            expectedFieldRevs,
+            expectedRevision,
+        )
+        return conflicts.length
+            ? { mergeable: false, conflicts }
+            : { mergeable: true, operation: { ...operation, expectedRevision: settings.revision } }
+    }
+    if (operation.type === "join-pings") {
+        const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", "settings")
+        const conflicts = comparePatchKeys(
+            ["joinPings"],
+            { joinPings: settings.joinPings },
             expectedBase,
             fieldMeta,
             expectedFieldRevs,

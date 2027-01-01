@@ -15,11 +15,14 @@ import {
     readMetadataLogContext,
 } from "./metadata-log-permissions.ts"
 import { metadataLogBinding, type MetadataLogsStore } from "./metadata-log-store.ts"
-import { NO_MENTIONS } from "./reply-style.ts"
+import { mentionedIn, NO_MENTIONS } from "./reply-style.ts"
 
 export const MAX_BATCH_EMBEDS = METADATA_MAX_BATCH_EMBEDS
 export const MAX_BATCH_CHARS = METADATA_MAX_BATCH_CHARS
 export const embedCharCount = metadataEmbedCharCount
+
+/** Whom a log post notifies. Its text holds only the mentions the server chose for new members, and its embed never notifies anyone */
+const logMentions = (content: string) => (content ? mentionedIn(content) : NO_MENTIONS)
 
 export class MetadataLogHandlingError extends Data.TaggedError("MetadataLogHandlingError")<{
     readonly stage: "response" | "authority" | "expired" | "private"
@@ -194,7 +197,7 @@ export function executeMetadataLogRecord(
         const sent = yield* Effect.exit(
             client.messages.send(
                 grant.channelId,
-                { content: grant.content, embeds: [grant.embed], allowedMentions: NO_MENTIONS },
+                { content: grant.content, embeds: [grant.embed], allowedMentions: logMentions(grant.content) },
                 { timeoutMs: 5000 },
             ),
         )
@@ -294,13 +297,15 @@ export function executeMetadataLogBatch(
             })
             return { attempted: 0, sent: 0, fallback: [] as MetadataLogsRecord[] }
         }
+        // Every record of the batch carries the text of their one message
+        const content = claimed.grants[0]?.content ?? ""
         const sent = yield* Effect.exit(
             client.messages.send(
                 channelId,
                 {
-                    content: "",
+                    content,
                     embeds: claimed.grants.map((grant) => grant.embed),
-                    allowedMentions: NO_MENTIONS,
+                    allowedMentions: logMentions(content),
                 },
                 { timeoutMs: 8000 },
             ),

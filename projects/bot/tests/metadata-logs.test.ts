@@ -45,6 +45,7 @@ import {
     metadataLogCategories,
     metadataLogGroupCategories,
     metadataLogEventSelectors,
+    parseMetadataLogCommand,
 } from "../src/metadata-log-command.ts"
 import {
     createMetadataOperationReporter,
@@ -158,6 +159,47 @@ test("Frozen backend embeds dispatch unchanged and suppress mentions", async () 
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
+})
+
+test("The post about a new member notifies exactly the members and roles its text mentions", async () => {
+    const r = state(),
+        role = f.nextId(),
+        content = `<@${f.ids.user}> <@&${role}>`
+    Object.assign(r.grant, { content })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    p = nativeSetup(bot, content, r.grant.embed)
+                assert.deepEqual(yield* executeMetadataLogRecord(r.store, f.ids.guild, bot.client, r.record), {
+                    attempted: true,
+                    sent: true,
+                })
+                const body = p.sends.requests()[0]!.body as { content: string; allowed_mentions: unknown }
+                assert.equal(body.content, content)
+                assert.partialDeepStrictEqual(body.allowed_mentions, {
+                    parse: [],
+                    users: [f.ids.user],
+                    roles: [role],
+                })
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("join-pings takes members and roles by mention or ID, each once, and none", () => {
+    const parse = (...words: string[]) => parseMetadataLogCommand(["metadata", "join-pings", ...words])
+    assert.deepEqual(parse("<@10>", "<@&40>", "<@10>"), {
+        type: "manage",
+        operation: { type: "join-pings", userIds: ["10"], roleIds: ["40"] },
+    })
+    assert.deepEqual(parse("none"), {
+        type: "manage",
+        operation: { type: "join-pings", userIds: [], roleIds: [] },
+    })
+    for (const words of [[], ["everyone"], ["<#30>"], Array.from({ length: 11 }, (_, index) => `<@${100 + index}>`)])
+        assert.ok("error" in parse(...words), words.join(" "))
 })
 
 test("Embed snapshot comparison refuses changed colors, extra media, fields, attachments and webhook identities", () => {

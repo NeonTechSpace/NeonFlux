@@ -228,6 +228,7 @@ export const reserve = serviceMutation({
             })
             return { status: "waiting" }
         }
+        const { mentions } = (await greetingState(ctx, row.serverId)).config.routes[row.route]
         const grant = {
             deliveryId: row._id,
             deliveryNo: row.deliveryNo,
@@ -244,6 +245,7 @@ export const reserve = serviceMutation({
             dispatchExpiresAt: now + GREETING_WINDOW,
             nativeDeadlineMs: GREETING_NATIVE as 5000,
             ...(row.channelId ? { channelId: row.channelId } : {}),
+            ...(mentions ? { mentions } : {}),
         }
         await ctx.db.patch(row._id, { state: "reserved", grant })
         return { status: "reserved", grant }

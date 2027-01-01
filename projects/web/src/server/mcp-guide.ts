@@ -345,11 +345,17 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
                 description: "Toggle logging of webhook-message-create events (expectedRevision is settings.revision)",
                 example: { type: "webhook-posts", expectedRevision: 1, enabled: true },
             },
+            {
+                type: "join-pings",
+                description:
+                    "Replace who the post about a new member notifies, up to 10 userIds and 10 roleIds (expectedRevision is settings.revision, two empty lists notify nobody). It notifies at most once a minute and needs Member joined to be logged",
+                example: { type: "join-pings", expectedRevision: 1, userIds: ["100000000000000005"], roleIds: [] },
+            },
         ],
         notes: [
             "Pass settings.configRevision as outer expectedConfigRevision along with the operation object",
             "Grouped categories: settings, moderation, security, operations, messages, membership, resources, voice (routes-batch presets: single, three-channel, custom)",
-            "expectedRevision checks settings.revision for module/channels/webhook-posts, route.revision for route/clear, and settings.configRevision for event-route/event-clear/routes-batch",
+            "expectedRevision checks settings.revision for module/channels/webhook-posts/join-pings, route.revision for route/clear, and settings.configRevision for event-route/event-clear/routes-batch",
             "On event-route with enabled: false, omit both channelId and ownerId. Max 500 channels in messageChannelIds and 500 in excludedChannelIds",
         ],
     },
@@ -668,6 +674,12 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                 type: "module",
                 description: "Enable or disable one greeting route",
                 example: { type: "module", route: "welcome", enabled: true },
+            },
+            {
+                type: "mentions",
+                description:
+                    "Let a welcome or goodbye also notify the members and roles its text mentions, such as <@ID> and <@&ID>. Off by default, when only {user.mention} notifies",
+                example: { type: "mentions", route: "welcome", enabled: true },
             },
             {
                 type: "clear",

@@ -1,6 +1,7 @@
 import { useRef } from "react"
 import {
     METADATA_CHANNEL_LIMIT,
+    METADATA_JOIN_PINGS,
     auditActionCategory,
     metadataAuditActions,
     metadataEventLabel,
@@ -19,9 +20,9 @@ import type {
     DashboardMetadataQueueResult,
     DashboardMetadataSnapshot,
 } from "@neonflux/backend/dashboard-contracts"
-import { messageChannels, publicationChannels } from "./catalog-options"
+import { messageChannels, publicationChannels, selectableRoles } from "./catalog-options"
 import { QueuedForm } from "./configuration-form"
-import { MemberField } from "./configuration-fields"
+import { IdList, MemberField } from "./configuration-fields"
 import { idValue, idsValue } from "./configuration-values"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
@@ -205,7 +206,8 @@ const scopes = [
     { value: "all", label: "Every channel" },
     { value: "listed", label: "Only some channels" },
 ]
-const FOLLOW = "Like its topic",
+const JOIN_PINGS = "Notify when someone joins",
+    FOLLOW = "Like its topic",
     NEVER = "Not logged",
     OWN = "Its own channel"
 
@@ -213,7 +215,13 @@ function requestName(operation: DashboardMetadataOperation): string {
     if (operation.type === "routes-batch") return "Log channels"
     if ("eventType" in operation) return metadataEventLabel(operation.eventType)
     if ("category" in operation) return topicTitle(operation.category)
-    return operation.type === "module" ? "Logs" : operation.type === "webhook-posts" ? "Webhook posts" : "Message logs"
+    return operation.type === "module"
+        ? "Logs"
+        : operation.type === "webhook-posts"
+          ? "Webhook posts"
+          : operation.type === "join-pings"
+            ? JOIN_PINGS
+            : "Message logs"
 }
 
 export function LogsSection({
@@ -282,7 +290,11 @@ export function LogSettings(props: LogSettingsProps) {
             !places.options.some((channel) => channel.id === id),
         )
 
-    const taken = new Set(settings.eventRoutes.map((route) => route.eventType))
+    const taken = new Set(settings.eventRoutes.map((route) => route.eventType)),
+        pings = settings.joinPings ?? { userIds: [], roleIds: [] },
+        joinRoute = settings.eventRoutes.find((route) => route.eventType === "member-add"),
+        joinsLogged =
+            settings.enabled && (joinRoute ? joinRoute.enabled : Boolean(topicChannel(settings, "membership")))
     /** The form of one event's own place. A new one names its event, a saved one keeps it */
     const eventForm = (eventType?: MetadataLogsEventSelector) => {
         const own = eventType && settings.eventRoutes.find((route) => route.eventType === eventType)
@@ -585,6 +597,58 @@ export function LogSettings(props: LogSettingsProps) {
                     <NewItem label="Pick an event" draftKey="new-event">
                         {eventForm()}
                     </NewItem>
+                </Guard>
+            </Guards>
+
+            <Guards name="New members">
+                <Guard name={JOIN_PINGS} value={pings.userIds.length + pings.roleIds.length || undefined}>
+                    <LogForm
+                        {...common}
+                        title={JOIN_PINGS}
+                        snapshot={{
+                            revision,
+                            values: {
+                                userIds: JSON.stringify(pings.userIds),
+                                roleIds: JSON.stringify(pings.roleIds),
+                            },
+                        }}
+                        fieldLabels={{ userIds: "Members to notify", roleIds: "Roles to notify" }}
+                        operation={(values, meta) => ({
+                            type: "join-pings",
+                            expectedRevision: moduleRevisionFor(meta.baseRevision),
+                            userIds: idsValue(values.userIds, METADATA_JOIN_PINGS, "members"),
+                            roleIds: idsValue(values.roleIds, METADATA_JOIN_PINGS, "roles"),
+                        })}
+                        // Nobody to notify is stored as no choice at all
+                        expectedBase={(meta) => {
+                            const userIds = listOf(meta.baseValues.userIds),
+                                roleIds = listOf(meta.baseValues.roleIds)
+                            return { joinPings: userIds.length || roleIds.length ? { userIds, roleIds } : null }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <IdList
+                                    label="Members"
+                                    value={String(values.userIds)}
+                                    onChange={(value) => edit("userIds", value)}
+                                    max={METADATA_JOIN_PINGS}
+                                    disabled={disabled}
+                                />
+                                <SearchPicker
+                                    {...picks}
+                                    options={selectableRoles(props.catalog)}
+                                    label="Roles"
+                                    multiple
+                                    disabled={disabled}
+                                    value={listOf(values.roleIds)}
+                                    onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
+                                />
+                                {!joinsLogged && (
+                                    <p className="field-help">Joins are not logged yet, so nobody is notified</p>
+                                )}
+                            </>
+                        )}
+                    />
                 </Guard>
             </Guards>
 

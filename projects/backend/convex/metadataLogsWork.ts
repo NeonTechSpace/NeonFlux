@@ -19,7 +19,7 @@ import { metadataBinding, metadataNumber, METADATA_GRANT_MS, METADATA_SETTLE_MS 
 import {
     metadataAutomation,
     metadataBoundRecord,
-    metadataCanonicalPayload,
+    metadataPostContent,
     metadataDelivery,
     metadataMessagesRouted,
     publicMetadataRecord,
@@ -338,7 +338,6 @@ export const work = serviceMutation({
                 valid: Array<{
                     row: Doc<"metadataLogRecords">
                     binding: ReturnType<typeof metadataBinding>
-                    payload: ReturnType<typeof metadataCanonicalPayload>
                 }> = []
             let totalChars = 0
             for (const rawBinding of op.bindings) {
@@ -366,14 +365,13 @@ export const work = serviceMutation({
                     skipped.push(b.recordNo)
                     continue
                 }
-                const payload = metadataCanonicalPayload(settled),
-                    chars = metadataEmbedCharCount(payload.embed)
+                const chars = metadataEmbedCharCount(settled.presentation.embed)
                 if (totalChars + chars > METADATA_MAX_BATCH_CHARS) {
                     skipped.push(b.recordNo)
                     continue
                 }
                 totalChars += chars
-                valid.push({ row: settled, binding: b, payload })
+                valid.push({ row: settled, binding: b })
             }
             if (valid.length < 2) {
                 return {
@@ -384,7 +382,14 @@ export const work = serviceMutation({
                 }
             }
             const grants: MetadataLogsGrant[] = [],
-                batchSize = valid.length
+                batchSize = valid.length,
+                // One message holds the whole batch, so every record of it carries the same text
+                content = await metadataPostContent(
+                    ctx,
+                    settings,
+                    valid.map((item) => item.row),
+                    now,
+                )
             for (const [embedIndex, item] of valid.entries()) {
                 const d = item.row.delivery!
                 const generation = d.state === "failed" ? metadataNumber(d.generation + 1) : d.generation
@@ -394,7 +399,8 @@ export const work = serviceMutation({
                     botId: context.botId,
                     dispatchExpiresAt: now + METADATA_GRANT_MS,
                     nativeDeadlineMs: 5000 as const,
-                    ...item.payload,
+                    content,
+                    embed: item.row.presentation.embed,
                     batchId,
                     embedIndex,
                     batchSize,
@@ -644,7 +650,8 @@ export const work = serviceMutation({
                     botId: context.botId,
                     dispatchExpiresAt: now + METADATA_GRANT_MS,
                     nativeDeadlineMs: 5000 as const,
-                    ...metadataCanonicalPayload(row),
+                    content: await metadataPostContent(ctx, settings, [row], now),
+                    embed: row.presentation.embed,
                 }
                 const next: MetadataLogsDelivery = {
                     ...freshBinding,

@@ -1,5 +1,6 @@
 import {
     METADATA_CHANNEL_LIMIT,
+    METADATA_JOIN_PINGS,
     type MetadataLogsCategory,
     type MetadataLogsConfigurationOperation,
     type MetadataLogsQueryOperation,
@@ -119,6 +120,30 @@ export function parseMetadataLogCommand(args: readonly string[]): MetadataLogPar
         return { type: "manage", operation: { type: "module", enabled: third === "on" } }
     if (verb === "webhook-posts" && args.length === 3 && ["on", "off"].includes(third!))
         return { type: "manage", operation: { type: "webhook-posts", enabled: third === "on" } }
+    if (verb === "join-pings" && args.length >= 3) {
+        if (args.length === 3 && (third === "none" || third === "off"))
+            return { type: "manage", operation: { type: "join-pings", userIds: [], roleIds: [] } }
+        const userIds: string[] = [],
+            roleIds: string[] = []
+        for (const word of args.slice(2)) {
+            const roleId = word.startsWith("<@&") ? commands.parseArgument(word, argument.role) : undefined,
+                userId = roleId ? undefined : commands.parseArgument(word, argument.user)
+            if (roleId) roleIds.push(roleId)
+            else if (userId) userIds.push(userId)
+            else
+                return {
+                    error: "Mention each member and role to notify, such as !logs metadata join-pings @Jo @Staff, or use none",
+                }
+        }
+        if (Math.max(userIds.length, roleIds.length) > METADATA_JOIN_PINGS)
+            return {
+                error: `A new member can notify up to ${METADATA_JOIN_PINGS} members and ${METADATA_JOIN_PINGS} roles`,
+            }
+        return {
+            type: "manage",
+            operation: { type: "join-pings", userIds: [...new Set(userIds)], roleIds: [...new Set(roleIds)] },
+        }
+    }
     const rawCategory = third
     const category = parseCategoryAlias(rawCategory)
     // Legacy "audit" category maps to the audit-entry catchall event route
@@ -259,18 +284,18 @@ export const metadataLogHelp = [
     "!logs metadata channels all [excluded IDs]: Log message edits and deletions from every channel except the excluded ones",
     "!logs metadata channels <channel IDs|none> <excluded IDs|none>: Log message edits and deletions from only these channels",
     "!logs metadata channels|exclude add|remove <channel IDs>: Add channels to the listed or excluded channels, or remove them",
-    "!logs events list [next]: Recent logged events",
+    "!logs events list [next], or events show <record>: Recent logged events, or one of them",
     "!logs metadata module on|off: Turn metadata logs on or off",
     "Send !logs metadata help all for the other commands",
 ].join("\n")
 /** The forms !logs metadata help leaves out, listed by !logs metadata help all */
 export const metadataLogHelpAll = [
+    "!logs metadata join-pings <@members and @roles>|none: Who the post about a new member notifies, at most once a minute",
     "!logs metadata webhook-posts on|off: Also log what webhooks post, off by default. Their edits and deletions are logged anyway, at most 30 at once, then one a minute",
     "!logs metadata overrides [next]: Events that do not follow their category",
     "!logs metadata clear <category>: Stop sending a category",
     "!logs metadata event <event> <channel> [owner] on, or event <event> off: Send one event to its own channel, or never log it",
     "!logs metadata inherit <event>: Let an event follow its category again",
-    "!logs events show <record>: One logged event",
     "!logs delivery show|reconcile <record>: A log post's delivery, or check one that was not confirmed",
     "!logs metadata forget <record> confirm: Remove a stored record",
     "!logs counters: Open tickets, stored records and waiting log posts",

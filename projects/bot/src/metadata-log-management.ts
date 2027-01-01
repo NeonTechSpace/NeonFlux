@@ -9,7 +9,7 @@ import type {
     MetadataLogsManageOperation,
     MetadataLogsCategory,
 } from "@neonflux/contracts/metadata-logs"
-import { METADATA_CHANNEL_LIMIT, metadataCategoryLabels } from "@neonflux/contracts/metadata-logs"
+import { METADATA_CHANNEL_LIMIT, metadataCategoryLabels, metadataJoinMentions } from "@neonflux/contracts/metadata-logs"
 import { serverCommands, serverLabel, serverOption, serverText } from "./server-scope.ts"
 import { format, permissionBits, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
@@ -81,6 +81,9 @@ function statusCard(s: MetadataLogsSettings, checks: Checks, command: Command): 
                       : "From no channels yet",
             ],
             ...(s.webhookPosts ? [["Webhook posts", "Logged"] as const] : []),
+            ...(metadataJoinMentions(s.joinPings)
+                ? [["A new member notifies", metadataJoinMentions(s.joinPings)] as const]
+                : []),
             ...(gone.length ? [["Channels that no longer exist", channels(gone)] as const] : []),
             ...(lacking.length ? [["NeonFlux lacks permissions in", channels(lacking)] as const] : []),
             ...(unchecked.length ? [["Could not check permissions in", channels(unchecked)] as const] : []),
@@ -442,6 +445,10 @@ function changeText(change: MetadataLogChange) {
             return change.enabled
                 ? "What webhooks post is now logged, up to 30 at once and then 30 a minute. Excluded channels still apply"
                 : "What webhooks post is no longer logged. Their edits and deletions still are, at most 30 at once and then one a minute"
+        case "join-pings":
+            return metadataJoinMentions(change)
+                ? `The post about a new member now notifies ${metadataJoinMentions(change)}, at most once a minute`
+                : "The post about a new member no longer notifies anyone"
         case "route":
             return `${metadataCategoryLabels[change.category]} events ${change.enabled ? "now post" : "are off. When on they post"} in ${destination(change.channelId, change.ownerId)}`
         case "clear":
@@ -560,7 +567,10 @@ function manageMetadataLogs(
             }
             applied = change
             operation =
-                change.type === "module" || change.type === "channels" || change.type === "webhook-posts"
+                change.type === "module" ||
+                change.type === "channels" ||
+                change.type === "webhook-posts" ||
+                change.type === "join-pings"
                     ? { ...change, expectedRevision: revision }
                     : change.type === "route"
                       ? { ...change, expectedRevision: routeRevision(change.category), recipientOwner: recipient! }

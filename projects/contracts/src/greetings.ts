@@ -28,6 +28,8 @@ export const GreetingsRouteSettings = Schema.Struct({
     templateName: optional(PublishingName),
     templateRevision: optional(Int(1)),
     content: optional(PublishingContent),
+    /** Members and roles its own text mentions are notified too, not only the greeted member. Absent while it is off */
+    mentions: optional(Schema.Literal(true)),
 })
 export type GreetingsRouteSettings = typeof GreetingsRouteSettings.Type
 /** An enabled route has its template copy, and a channel unless it is the DM route */
@@ -121,6 +123,8 @@ export const GreetingsGrant = Schema.Struct({
     channelId: optional(Id),
     content: PublishingContent,
     canonicalContent: PublishingContent,
+    /** Whoever the text mentions is notified, not only the greeted member */
+    mentions: optional(Schema.Literal(true)),
     dispatchExpiresAt: Int(1),
     nativeDeadlineMs: Schema.Literal(5000),
 }).check(
@@ -195,6 +199,12 @@ export const GreetingsManageRequest = Schema.Struct({
             ),
         ),
         Schema.Struct({ type: Schema.Literal("module"), route: GreetingsRoute, enabled: Schema.Boolean }),
+        // Whether members and roles the greeting's own text mentions are notified. A DM has nobody else to notify
+        Schema.Struct({
+            type: Schema.Literal("mentions"),
+            route: Schema.Literals(["welcome", "goodbye"]),
+            enabled: Schema.Boolean,
+        }),
         Schema.Struct({ type: Schema.Literal("clear"), route: GreetingsRoute }),
         Schema.Struct({
             type: Schema.Literal("settings"),

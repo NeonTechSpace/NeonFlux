@@ -17,6 +17,7 @@ import {
 } from "./welcome-permissions.ts"
 import type { GreetingsStore } from "./welcome-store.ts"
 import { publishingDiagnostic } from "./publishing.ts"
+import { mentionedIn } from "./reply-style.ts"
 
 class GreetingsHandlingError extends Data.TaggedError("GreetingsHandlingError")<{
     readonly stage: "membership" | "destination" | "claim" | "identity" | "content"
@@ -134,8 +135,12 @@ export function performGreetingsGrant(
                 return yield* Effect.fail(new GreetingsHandlingError({ stage: "claim" }))
             nativeStage = true
             nativeInvoked = true
-            // Only the greeted member can be notified, through an explicit {user.mention}
-            const allowedMentions = { users: [grant.userId] }
+            // Only the greeted member is notified, through an explicit {user.mention}, unless staff let the greeting's own text notify whoever it
+            // mentions. A member's name is escaped in it, so it can never add a mention
+            const named = grant.mentions ? mentionedIn(grant.content.content) : undefined
+            const allowedMentions = named
+                ? { ...named, users: [...new Set([grant.userId, ...named.users])] }
+                : { users: [grant.userId] }
             const message = {
                 content: grant.content.content,
                 embeds: grant.content.embed ? [grant.content.embed] : [],

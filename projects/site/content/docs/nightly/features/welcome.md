@@ -47,6 +47,8 @@ These words in curly brackets are filled in for each member:
 | `{server.id}`    | The server's ID                                            |
 | `{channel.id}`   | The greeting channel's ID. Works only in channel greetings |
 
+A member or role the text mentions by itself is not notified at first. `!welcome mentions on`, or **Notify everyone the text mentions** on the dashboard, changes that for the channel welcome, and `!goodbye mentions on` for the goodbye. A mention of everyone never notifies
+
 ## Newcomer checklist
 
 Up to five steps at the end of the welcome show new members where to start. Each step finishes by itself once the member did it. The greeting that carries the checklist must be on
@@ -115,6 +117,7 @@ Each of `!welcome`, `!welcome dm` and `!goodbye` takes the same forms
 | `!welcome configure <template> #channel join\|verified` | Uses a saved template and chooses when the welcome goes out         |
 | `!welcome dm configure <template> join\|verified`       | The same for the DM greeting                                        |
 | `!goodbye configure <template> #channel`                | Uses a saved template for the goodbye                               |
+| `!welcome mentions on\|off`                             | Also notifies whoever the text mentions. Same for `!goodbye`        |
 | `!welcome show`, `!welcome status <number>`             | Shows the settings, or one greeting from the history                |
 | `!welcome history [next]`                               | Lists recent greetings of every route                               |
 | `!welcome member @user`                                 | Shows when a member joined and whether they are still in the server |

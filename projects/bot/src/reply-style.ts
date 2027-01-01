@@ -33,6 +33,12 @@ export type RenderedReply = { readonly content: string } | { readonly embeds: re
 
 /** The dashboard's accent colour */
 export const ACCENT = CARD_COLOR
+/** Notifies the members and roles a text mentions, and never everyone. The text must hold only mentions that staff wrote or NeonFlux put there */
+export const mentionedIn = (text: string) => ({
+    users: [...new Set([...text.matchAll(/<@!?(\d{1,20})>/g)].map((match) => match[1]!))],
+    roles: [...new Set([...text.matchAll(/<@&(\d{1,20})>/g)].map((match) => match[1]!))],
+    everyone: false,
+})
 /** Explicit zero-ping allowedMentions payload accepted by Fluxerly (Fluxerly rejects { parse: [] }) */
 export const NO_MENTIONS = AllowedMentions.none
 // Fluxerly checks each embed part against these lengths and 25 fields. All embeds of one message may hold 6000 characters together and its

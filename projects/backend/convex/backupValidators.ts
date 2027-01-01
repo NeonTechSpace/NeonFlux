@@ -97,6 +97,7 @@ export const backupConfigValues = {
         eventRoutes: v.array(v.object(metadataEventRoute)),
         allChannels: v.optional(v.boolean()),
         webhookPosts: v.optional(v.boolean()),
+        joinPings: v.optional(v.object({ userIds: v.array(v.string()), roleIds: v.array(v.string()) })),
         messageChannelIds: v.array(v.string()),
         excludedChannelIds: v.array(v.string()),
     }),

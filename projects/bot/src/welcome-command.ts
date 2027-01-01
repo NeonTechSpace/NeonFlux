@@ -15,6 +15,8 @@ export type GreetingsCommand =
     /** Saves the text, picks the channel and turns the greeting on in one step */
     | { type: "set"; route: GreetingsRoute; text: string; channelId?: string }
     | { type: "module"; route: GreetingsRoute; enabled: boolean }
+    /** Whether members and roles the text mentions are notified */
+    | { type: "mentions"; route: "welcome" | "goodbye"; enabled: boolean }
     | { type: "clear"; route: GreetingsRoute }
     | { type: "preview"; route: GreetingsRoute }
     | {
@@ -58,6 +60,9 @@ export function greetingsHelpAll(route: GreetingsRoute) {
             : route === "dm"
               ? "!welcome dm configure <template> join|verified: Use a publishing template, which can hold an embed, and choose to wait for the rules"
               : "!goodbye configure <template> #channel: Use a publishing template, which can hold an embed",
+        ...(route === "dm"
+            ? []
+            : [`${prefix} mentions on|off: Notify the members and roles the text mentions too, off by default`]),
         `${prefix} status <number>: One greeting from the history`,
         `${prefix} clear: Remove its settings`,
         ...(route === "welcome"
@@ -100,6 +105,8 @@ export function parseGreetingsCommand(
         return { type: "history", route, ...(args[1] ? { next: true } : {}) }
     if (verb === "preview" && args.length === 1) return { type: "preview", route }
     if (verb === "clear" && args.length === 1) return { type: "clear", route }
+    const notifies = verb === "mentions" && args.length === 2 ? switchedOn(args[1]) : undefined
+    if (notifies !== undefined && route !== "dm") return { type: "mentions", route, enabled: notifies }
     const switched = args.length === 1 ? switchedOn(verb) : verb === "module" ? switchedOn(args[1]) : undefined
     if (switched !== undefined && args.length <= 2) return { type: "module", route, enabled: switched }
     if ((verb === "rate" || verb === "retention") && name === "welcome" && route === "welcome" && args.length === 2) {

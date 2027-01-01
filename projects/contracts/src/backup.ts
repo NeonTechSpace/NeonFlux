@@ -50,6 +50,7 @@ import { VoiceGenerator } from "./voice.ts"
 import { CommandRule } from "./command-rules.ts"
 import {
     METADATA_CHANNEL_LIMIT,
+    MetadataLogsJoinPings,
     MetadataLogsEventRoute,
     MetadataLogsRoute,
     metadataCategories,
@@ -325,6 +326,8 @@ const values = {
         allChannels: Schema.optionalKey(Schema.Boolean),
         // Absent in a backup made before the webhook posts switch existed, which leaves it off
         webhookPosts: Schema.optionalKey(Schema.Boolean),
+        // Absent while a join notifies nobody, and in a backup made before that choice existed
+        joinPings: Schema.optionalKey(MetadataLogsJoinPings),
         messageChannelIds: Ids(METADATA_CHANNEL_LIMIT),
         excludedChannelIds: Ids(METADATA_CHANNEL_LIMIT),
     }).check(

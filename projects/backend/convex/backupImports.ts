@@ -541,6 +541,14 @@ function backupLeaveOut(
                     ...item,
                     value: {
                         ...item.value,
+                        ...(item.value.joinPings
+                            ? {
+                                  joinPings: {
+                                      ...item.value.joinPings,
+                                      roleIds: roleList(item.value.joinPings.roleIds),
+                                  },
+                              }
+                            : {}),
                         messageChannelIds: channelList(item.value.messageChannelIds),
                         excludedChannelIds: channelList(item.value.excludedChannelIds),
                     },
