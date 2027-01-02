@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 import viteConfig, {
@@ -7,6 +10,7 @@ import viteConfig, {
     resolveCloudflareWorkerName,
     resolveCloudflareWranglerConfig,
     resolvePreset,
+    thirdPartyLicenses,
 } from "../vite.config.ts"
 
 function withEnv(overrides: Record<string, string | undefined>, fn: () => void) {
@@ -105,6 +109,47 @@ test("Cloudflare worker config disables workers.dev and preview URLs, and dashbo
     const { securityHeaders } = await import("../src/server/security-headers.ts")
     const headers = securityHeaders({ https: true })
     assert.equal(headers["X-Robots-Tag"], "noindex, nofollow")
+})
+
+// Catches: A library that reaches browsers without its license, and a script that doesn't say where the licenses are
+test("libraries in the browser's scripts bring their licenses, and one without a license stops the build", () => {
+    const root = mkdtempSync(join(tmpdir(), "neonflux-licenses-"))
+    const add = (name: string, license?: string) => {
+        const folder = join(root, "node_modules/.pnpm", name.replace("/", "+"), "node_modules", name)
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.2.3" }))
+        if (license) writeFileSync(join(folder, "LICENSE"), license)
+        return join(folder, "index.js")
+    }
+    const build = (...ids: string[]) => {
+        const chunk = (modules: string[]) => ({
+            type: "chunk",
+            code: "run()",
+            modules: Object.fromEntries(modules.map((id) => [id, { renderedLength: 9 }])),
+        })
+        const bundle = { "theirs.js": chunk(ids), "ours.js": chunk([join(root, "src/main.tsx")]) }
+        const emitted: { fileName: string; source: string }[] = []
+        const { generateBundle } = thirdPartyLicenses() as unknown as {
+            generateBundle: (this: unknown, options: unknown, files: unknown) => void
+        }
+        generateBundle.call({ emitFile: (file: (typeof emitted)[number]) => emitted.push(file) }, {}, bundle)
+        return { bundle, file: emitted[0] }
+    }
+    try {
+        const { bundle, file } = build(
+            add("@scope/one", "Text of one"),
+            add("two", "Text of two"),
+            add("@neontechspace/own"),
+        )
+        assert.equal(file?.fileName, "third-party-licenses.txt")
+        assert.match(file.source, /@scope\/one 1\.2\.3\n=+\n\nText of one[\s\S]*two 1\.2\.3\n=+\n\nText of two/)
+        assert.doesNotMatch(file.source, /@neontechspace/)
+        assert.match(bundle["theirs.js"].code, /^\/\*! Licenses: \/third-party-licenses\.txt \*\/\nrun\(\)$/)
+        assert.equal(bundle["ours.js"].code, "run()")
+        assert.throws(() => build(add("bare")), /bare 1\.2\.3 reaches browsers without a license text/)
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
 })
 
 test("build-cloudflare validates NITRO_PRESET strictly and exits 1 on non-Cloudflare presets", async () => {

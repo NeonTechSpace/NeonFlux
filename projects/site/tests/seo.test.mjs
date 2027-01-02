@@ -14,6 +14,7 @@ import {
     submitIndexNow,
 } from "../scripts/indexnow.mjs"
 import { docsTargets, versionLinks } from "../src/docs/versions.js"
+import { refuseLibraries } from "../src/licenses.mjs"
 import { FE, featureDocs, featurePath } from "../src/features.js"
 import {
     appendDocsNoindexHeaders,
@@ -323,6 +324,20 @@ test("LLM text endpoints are generated from features and docs, omitted from HTML
             `${address} must not emit a rel="alternate" link to /llms.txt`,
         )
     }
+})
+
+// Catches: A search that ships without its license, a link that brings it in front of visitors, or a library nobody added it for
+test("The docs search stands beside its license, no page links to it, and another library stops the build", () => {
+    assert.match(readFileSync(join(dist, "pagefind/LICENSE.txt"), "utf8"), /Copyright \(c\) Pagefind[\s\S]*MIT License/)
+    const pages = globSync("**/*.html", { cwd: dist })
+    const linking = pages.filter((file) => /href="[^"]*LICENSE\.txt/.test(readFileSync(join(dist, file), "utf8")))
+    assert.deepEqual(linking, [])
+    const script = (id) => ({ "a.js": { type: "chunk", modules: { [id]: { renderedLength: 1 } } } })
+    assert.doesNotThrow(() => refuseLibraries(script("/site/src/scripts/home.js")))
+    assert.throws(
+        () => refuseLibraries(script("/site/node_modules/.pnpm/gsap@3/node_modules/gsap/index.js")),
+        /^Error: gsap /,
+    )
 })
 
 test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, caching and noindex rules", () => {

@@ -1,5 +1,6 @@
 import { unified } from "@astrojs/markdown-remark"
 import { defineConfig } from "astro/config"
+import licenses from "./src/licenses.mjs"
 import searchFiles from "./src/search-files.mjs"
 import remarkChat from "./src/docs/remark-chat.mjs"
 import remarkCommands from "./src/docs/remark-commands.mjs"
@@ -15,7 +16,7 @@ export default defineConfig({
     site: "https://neonflux.neontechspace.com",
     output: "static",
     trailingSlash: "always",
-    integrations: [searchFiles()],
+    integrations: [searchFiles(), licenses()],
     compressHTML: true,
     markdown: {
         processor: unified({
