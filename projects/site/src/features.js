@@ -4,6 +4,8 @@
 import { areaById } from "./areas.js"
 
 export const repoUrl = "https://github.com/NeonTechSpace/NeonFlux"
+/** NeonTechSpace, the home of NeonFlux and Fluxerly.js */
+export const orgUrl = "https://neontechspace.com/"
 /** NeonSpace, the server NeonFlux runs on */
 export const communityUrl = "https://fluxer.gg/3mLzbf87"
 

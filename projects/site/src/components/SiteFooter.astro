@@ -3,7 +3,7 @@
 // area runs down to what belongs to it
 import { AREAS, areaStyle, RUN_LINKS } from "../areas.js"
 import { dashboardLabel, dashboardUrl } from "../dashboard-url.js"
-import { communityUrl, FE, featurePath, repoUrl } from "../features.js"
+import { communityUrl, FE, featurePath, orgUrl, repoUrl } from "../features.js"
 import BrandMark from "./BrandMark.astro"
 import Conductor from "./Conductor.astro"
 import Ground from "./Ground.astro"
@@ -57,7 +57,7 @@ const { current, hero = false } = Astro.props
                 <a href={repoUrl}>GitHub</a>
                 <a href={`${repoUrl}/blob/main/docs/SECURITY.md`}>Security</a>
             </div>
-            <p>Open source under Apache 2.0. An independent project, not affiliated with, endorsed or sponsored by Fluxer</p>
+            <p>Open source by <a href={orgUrl} target="_blank" rel="noopener">NeonTechSpace</a> under Apache 2.0. An independent project, not affiliated with, endorsed or sponsored by Fluxer</p>
         </div>
     </div>
 </footer>

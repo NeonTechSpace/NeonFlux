@@ -233,6 +233,17 @@
     color: #a3a7c8;
     font-size: calc(15px * var(--fs));
 }
+.foot-end p a {
+    text-decoration: underline;
+    text-decoration-color: rgb(213 216 238 / 0.45);
+    text-underline-offset: 0.25em;
+}
+@media (hover: hover) {
+    .foot-end p a:hover {
+        color: #fff;
+        text-decoration-color: currentcolor;
+    }
+}
 @container foot (max-width: 1080px) {
     .foot-areas {
         grid-template-columns: repeat(3, minmax(0, 1fr));
