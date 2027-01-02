@@ -21,7 +21,7 @@ html {
     --display: "Bricolage", "Bricolage Fallback", ui-sans-serif, system-ui, sans-serif;
     --body: "Atkinson", "Atkinson Fallback", ui-sans-serif, system-ui, sans-serif;
     --mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "Cascadia Code", Consolas, monospace;
-    --grad: linear-gradient(90deg, #6ea0ff, #b07fff 58%, #ff7ac0);
+    --grad: linear-gradient(90deg, #4f95ff, #ab62ff 52%, #ff4fae);
     --move: cubic-bezier(0.32, 0.72, 0, 1);
     --spring: cubic-bezier(0.16, 1, 0.3, 1);
     --fs: 1;

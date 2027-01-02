@@ -23,14 +23,14 @@ body { position: relative; display: grid; grid-template-columns: 690px 1fr; widt
 .words { position: relative; display: flex; flex-direction: column; padding: 66px 0 62px 78px }
 .name { display: flex; align-items: center; gap: 16px; font: 700 42px/1 Bricolage; letter-spacing: -0.024em }
 .name img { height: 46px }
-.name b { font-weight: inherit; background: linear-gradient(90deg, #6ea0ff, #b07fff 58%, #ff7ac0); background-clip: text; color: transparent }
+.name b { font-weight: inherit; background: linear-gradient(90deg, #4f95ff, #ab62ff 52%, #ff4fae); background-clip: text; color: transparent }
 h1 { margin: auto 0 24px; font: 640 88px/0.98 Bricolage; letter-spacing: -0.04em; text-wrap: balance }
 p { max-width: 21em; color: #c9cce4; font: 400 30px/1.36 Atkinson; text-wrap: balance }
 .at { margin: auto 0 0; color: var(--c); font: 600 25px/1 Atkinson }
 .thing { position: relative; display: grid; place-items: center; padding-right: 60px }
 .thing img { max-width: 440px; max-height: 440px; filter: drop-shadow(0 30px 50px rgb(3 4 14 / 0.6)) }
 .home h1 { margin: auto 0 20px; font-size: 132px; line-height: 0.95 }
-.home h1 b { font-weight: inherit; background: linear-gradient(90deg, #6ea0ff, #b07fff 58%, #ff7ac0); background-clip: text; color: transparent }
+.home h1 b { font-weight: inherit; background: linear-gradient(90deg, #4f95ff, #ab62ff 52%, #ff4fae); background-clip: text; color: transparent }
 .home p { font-size: 34px }
 .home .thing img { max-width: 500px; max-height: 520px }`
 

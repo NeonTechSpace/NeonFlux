@@ -100,7 +100,7 @@ input {
     top: 12px;
 }
 .g {
-    background: linear-gradient(90deg, #6ea0ff, #b07fff 58%, #ff7ac0);
+    background: linear-gradient(90deg, #4f95ff, #ab62ff 52%, #ff4fae);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
